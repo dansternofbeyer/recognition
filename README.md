@@ -10,13 +10,21 @@ setup with a single web page.
 
 ## Running the show
 
-1. Turn off screen savers, sleep and power saving on the Mac and the projector (still important).
-2. Plug in the webcam. Put your mask PNG in this folder as `mask.png`.
-3. Double-click **`Start Recognition.command`**. Chrome opens full screen, with no address bar,
-   and uses the camera without asking. Quit with **Cmd+Q**.
-   (macOS may ask once whether to open the file: right-click it → Open.)
+**For galleries, see [GALLERY-GUIDE.md](GALLERY-GUIDE.md)**: the docents' on/off routine and
+the one-time setup.
 
-You can also just open `index.html` in Chrome; it will ask for camera permission.
+In short:
+1. Plan the space in **`layout.html`** (works online). When it looks right, press
+   **Start Gallery Mode**, or **Save gallery-link.txt**. The Gallery Mode link carries every
+   setting (framing, eye targets, the sculpture-outline mask, output turn, camera resolution),
+   so it works on any computer and browser.
+2. On the gallery Mac, put `gallery-link.txt` next to **`Start Recognition.command`** and add
+   that file to Login Items. Power on = show on: Chrome opens full screen with no address bar
+   and uses the camera without asking. Quit with **Cmd+Q**.
+3. Turn off screen savers, sleep and power saving on the Mac and the projector.
+
+You can also just open `index.html` in Chrome; it will ask for camera permission. Click the
+picture once for full screen.
 
 ## Camera: Logitech MX Brio
 
@@ -38,8 +46,9 @@ and come back after a restart.
 
 - **Camera preview** shows what the detector sees: green = the locked face, blue = where it's looking.
 - **Turn output** rotates everything 90° for a projector on its side, like the old OBS scene rotation.
-- **Mask**: `mask.png` (opaque = face shows, transparent = black), an uploaded PNG, or a built-in oval.
-  The mask is stretched over the upright picture, so with the output turned 90° the mask is portrait.
+- **Mask**: *Sculpture outline* (default) draws the sculpture's silhouette from the 3D model exactly
+  as the projector sees it, using the layout from `layout.html`. Alternatives: `mask.png`
+  (opaque = face shows, transparent = black), an uploaded PNG, or a built-in oval.
 - **Face size / Maximum zoom / Level the eyes** match the plugin's Zoom / Scale Max / Rotate.
 - **Follow, zoom and tilt speed** replace the plugin's Kp, Ki, Td, LPF and Attenuation numbers
   with one plain value each: seconds to catch up.
@@ -78,10 +87,10 @@ A 3D model of the installation for dialling in a new space. Open `layout.html` i
 - Small views show what the **webcam** and the **projector** see. *Measurements* gives the
   throw distance, picture size at the sculpture, and how big a visitor's face is in the
   webcam picture (the detector needs roughly 40 px or more).
-- **Make mask from projector view** draws the sculpture's exact silhouette as the projector
-  sees it in this layout. *Download mask.png* and put it next to `index.html`, and the
-  projected light will stop at the sculpture's edge. Re-make it whenever the projector or
-  sculpture moves.
+- **Mask: Sculpture outline** draws the sculpture's exact silhouette as the projector sees it,
+  and follows the layout as you move things, so the light stops at the sculpture's edge. The
+  show draws the same outline itself from the layout. *Download mask.png* saves it as a file
+  if you need a backup (e.g. for OBS).
 - *Save layout file* / *Open layout file* keep a layout per gallery as a small `.json` file.
 
 The face mesh in `sculpture-model.js` is generated from the STEP file by `tools/step_to_js.py`:

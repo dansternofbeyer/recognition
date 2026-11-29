@@ -99,16 +99,22 @@
     { key: "outputRotation", label: "Turn output", type: "select", defaultValue: "0",
       options: [["0", "0° (normal)"], ["90", "90° clockwise"], ["180", "180°"], ["270", "90° anticlockwise"]],
       help: "For a projector mounted on its side. The mask and framing follow the turned picture." },
-    { key: "maskMode", label: "Mask", type: "select", defaultValue: "file",
-      options: [["file", "PNG file"], ["oval", "Built-in oval"], ["none", "No mask"]] },
+    { key: "maskMode", label: "Mask", type: "select", defaultValue: "sculpture",
+      options: [["sculpture", "Sculpture outline (from the 3D layout)"], ["file", "PNG file (mask.png)"],
+                ["oval", "Built-in oval"], ["none", "No mask"]],
+      help: "Sculpture outline: drawn from the 3D model exactly as the projector sees it, using the layout " +
+            "from layout.html. Light stops at the sculpture's edge." },
+    // Set by layout.html: carries the sculpture's 3D model into the projector's picture
+    // (sculpture → projector, a 4×4 matrix). Not shown in the panel.
+    { key: "sculptureToProjector", type: "hidden", defaultValue: null },
     { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
       help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
   ];
 
   function defaultSettings() {
-    const defaults = {};
+    const defaults = { sculptureToProjector: SCOTTSDALE_SCULPTURE_TO_PROJECTOR };
     for (const definition of SETTING_DEFINITIONS) {
-      if (definition.key) defaults[definition.key] = definition.defaultValue;
+      if (definition.key && definition.defaultValue !== null) defaults[definition.key] = definition.defaultValue;
     }
     return defaults;
   }
@@ -131,6 +137,159 @@
     return settings.cameraResolution === "1080p"
       ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } }
       : { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } };
+  }
+
+  // ===== Gallery Mode links =====
+  // A Gallery Mode link carries every setting in the address of index.html, after
+  // "#gallery=". Opening it on any computer or browser starts the show with exactly the
+  // setup made in layout.html, without relying on what that browser has saved.
+
+  function toBase64Url(text) {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    bytes.forEach(byte => { binary += String.fromCharCode(byte); });
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function fromBase64Url(encoded) {
+    const binary = atob(encoded.replace(/-/g, "+").replace(/_/g, "/"));
+    return new TextDecoder().decode(Uint8Array.from(binary, character => character.charCodeAt(0)));
+  }
+
+  /** The settings that travel in a link (not the camera's ID, which differs per computer). */
+  function galleryLinkFragment(settings) {
+    const shared = { ...settings };
+    delete shared.cameraId;
+    return "gallery=" + toBase64Url(JSON.stringify(shared));
+  }
+
+  /** Reads settings from a "#gallery=…" address fragment, or returns null. */
+  function settingsFromGalleryFragment(hash) {
+    const match = /gallery=([A-Za-z0-9_-]+)/.exec(hash || "");
+    if (!match) return null;
+    try {
+      return JSON.parse(fromBase64Url(match[1]));
+    } catch {
+      return null;
+    }
+  }
+
+  // ===== Sculpture outline mask =====
+  // The sculpture's triangles (from sculpture-model.js) are carried into the projector's
+  // picture with one 4×4 matrix and filled in white. The result is the sculpture's exact
+  // silhouette as the projector sees it, used as the mask.
+
+  // The Scottsdale layout's matrix, so the outline works before layout.html has been used.
+  const SCOTTSDALE_SCULPTURE_TO_PROJECTOR = [
+    9.934864e-16, -7.822222, 7.437513e-18, 7.412762e-18, 4.295702, 1.695711e-15, 0.2171623, 0.2164396,
+    0.9523343, 3.759301e-16, -0.9795558, -0.976296, 0.0672317, -0.1392356, 8.928111, 9.098068];
+
+  let sculpturePositionsCache = null;
+
+  /** All sculpture triangle corners as x, y, z (metres, centred on the sculpture). */
+  function sculpturePositions() {
+    if (sculpturePositionsCache) return sculpturePositionsCache;
+    const model = window.RECOGNITION_SCULPTURE;
+    if (!model) return null;
+    const bytes = Uint8Array.from(atob(model.positionsInt16Base64), character => character.charCodeAt(0));
+    const packed = new Int16Array(bytes.buffer);
+    const positions = new Float32Array(packed.length);
+    for (let i = 0; i < packed.length; i++) positions[i] = (packed[i] / 32767) * model.halfSize[i % 3];
+    sculpturePositionsCache = positions;
+    return positions;
+  }
+
+  let outlineCache = { key: "", canvas: null };
+
+  /**
+   * The sculpture's silhouette in the upright picture (white on transparent), or null if
+   * the model or matrix isn't available. Cached until the layout, turn or size changes.
+   */
+  function sculptureOutline(uprightWidth, uprightHeight, settings) {
+    const matrix = settings.sculptureToProjector;
+    const positions = sculpturePositions();
+    if (!matrix || !positions) return null;
+    const key = JSON.stringify([matrix, settings.outputRotation, uprightWidth, uprightHeight]);
+    if (outlineCache.key === key) return outlineCache.canvas;
+
+    const canvas = document.createElement("canvas");
+    canvas.width = uprightWidth;
+    canvas.height = uprightHeight;
+    const context = canvas.getContext("2d");
+
+    // The projector's own picture is the upright one turned by "Turn output".
+    const degrees = Number(settings.outputRotation);
+    const turn = (degrees * Math.PI) / 180;
+    const sideways = degrees === 90 || degrees === 270;
+    const nativeWidth = sideways ? uprightHeight : uprightWidth;
+    const nativeHeight = sideways ? uprightWidth : uprightHeight;
+    const cos = Math.cos(turn), sin = Math.sin(turn);
+    const m = matrix;   // column-major, like three.js Matrix4.elements
+
+    /** Sculpture point → position in the upright picture, or null if behind the projector. */
+    function toPicture(x, y, z) {
+      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
+      if (w <= 0) return null;
+      const ndcX = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
+      const ndcY = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
+      const nativeX = (ndcX * nativeWidth) / 2, nativeY = (-ndcY * nativeHeight) / 2;   // from the centre, y down
+      return [nativeX * cos + nativeY * sin + uprightWidth / 2, -nativeX * sin + nativeY * cos + uprightHeight / 2];
+    }
+
+    // One path with every triangle wound the same way, so overlapping triangles add up
+    // instead of cancelling. A thin stroke closes hairline gaps between neighbours.
+    const path = new Path2D();
+    for (let i = 0; i < positions.length; i += 9) {
+      const a = toPicture(positions[i], positions[i + 1], positions[i + 2]);
+      const b = toPicture(positions[i + 3], positions[i + 4], positions[i + 5]);
+      const c = toPicture(positions[i + 6], positions[i + 7], positions[i + 8]);
+      if (!a || !b || !c) continue;
+      const clockwise = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0;
+      const [second, third] = clockwise ? [b, c] : [c, b];
+      path.moveTo(a[0], a[1]);
+      path.lineTo(second[0], second[1]);
+      path.lineTo(third[0], third[1]);
+      path.closePath();
+    }
+    context.fillStyle = "#fff";
+    context.strokeStyle = "#fff";
+    context.lineWidth = 1;
+    context.fill(path);
+    context.stroke(path);
+    fillEnclosedHoles(context, uprightWidth, uprightHeight);
+
+    outlineCache = { key, canvas };
+    return canvas;
+  }
+
+  /**
+   * The sculpture is built from 38 separate panels, and thin seams between them show up as
+   * see-through specks in the silhouette. Anything transparent that can't be reached from
+   * the picture's border is one of those specks, so it is filled in. Real dips in the
+   * outline (around the chin, ears) touch the outside and are left alone.
+   */
+  function fillEnclosedHoles(context, width, height) {
+    const image = context.getImageData(0, 0, width, height);
+    const pixels = image.data;
+    const outside = new Uint8Array(width * height);
+    const stack = [];
+    const visit = index => {
+      if (!outside[index] && pixels[index * 4 + 3] < 128) { outside[index] = 1; stack.push(index); }
+    };
+    for (let x = 0; x < width; x++) { visit(x); visit((height - 1) * width + x); }
+    for (let y = 0; y < height; y++) { visit(y * width); visit(y * width + width - 1); }
+    while (stack.length > 0) {
+      const index = stack.pop();
+      const x = index % width;
+      if (x > 0) visit(index - 1);
+      if (x < width - 1) visit(index + 1);
+      if (index >= width) visit(index - width);
+      if (index < width * (height - 1)) visit(index + width);
+    }
+    for (let index = 0; index < width * height; index++) {
+      if (!outside[index]) pixels.fill(255, index * 4, index * 4 + 4);
+    }
+    context.putImageData(image, 0, 0);
   }
 
   // ===== Face detector (MediaPipe) =====
@@ -545,6 +704,10 @@
     loadSettings,
     saveSettings,
     cameraConstraints,
+    galleryLinkFragment,
+    settingsFromGalleryFragment,
+    sculpturePositions,
+    sculptureOutline,
     createTracker,
   };
 })();

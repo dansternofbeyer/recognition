@@ -77,7 +77,6 @@
   .button-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
   #measurements { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; white-space: pre-line; line-height: 1.55; }
   #measurements .warning { color: #f2b45a; }
-  #maskPreview { width: 100%; max-height: 200px; object-fit: contain; background: #000; border-radius: 6px; display: none; margin-top: 6px; }
   .footer-note { color: var(--muted); font-size: 11.5px; margin-top: 22px; }
   .footer-note a { color: var(--accent); }
 </style>
@@ -115,6 +114,17 @@
   <p class="subtitle">Plan the gallery: sculpture, projector, webcam and ring light.
     Everything you change is saved in this browser.</p>
 
+  <h2>Gallery Mode</h2>
+  <p class="help">When the layout looks right, start the show with these settings. The Gallery Mode
+    link carries every setting, so it works on any computer: bookmark it, or save it as
+    gallery-link.txt next to "Start Recognition.command" on the gallery computer.</p>
+  <div class="button-row">
+    <button id="startGalleryButton" class="selected">Start Gallery Mode</button>
+    <button id="copyGalleryLinkButton">Copy link</button>
+    <button id="saveGalleryLinkButton">Save gallery-link.txt</button>
+  </div>
+  <p class="help" id="galleryStatus"></p>
+
   <h2>Select</h2>
   <div class="button-row" id="selectButtons"></div>
 
@@ -139,20 +149,14 @@
   <div id="trackingFields"></div>
 
   <h2>Mask</h2>
-  <p class="help">The mask decides where light leaves the projector. Ideally its edge sits
-    exactly on the sculpture's outline. "Make mask from projector view" draws the sculpture's
-    silhouette as the projector sees it in this layout, so it matches by construction.</p>
+  <p class="help">The mask decides where light leaves the projector. "Sculpture outline" draws the
+    sculpture's silhouette exactly as the projector sees it in this layout, and follows it as you
+    move things. This is the show's own Mask setting.</p>
+  <div id="maskFields"></div>
   <div class="button-row">
-    <button id="makeMaskButton">Make mask from projector view</button>
     <button id="downloadMaskButton">Download mask.png</button>
   </div>
-  <div class="button-row">
-    <input id="maskFileInput" type="file" accept="image/png" hidden>
-    <button id="uploadMaskButton">Load a mask PNG…</button>
-    <button id="defaultMaskButton">Back to FaceMask.png</button>
-  </div>
-  <img id="maskPreview" alt="Current mask">
-  <p class="help" id="maskStatus"></p>
+  <p class="help">mask.png is only needed as a backup (for example for the old OBS setup).</p>
 
   <h2>Gallery</h2>
   <div id="roomFields"></div>
@@ -182,7 +186,6 @@ import { TransformControls } from "three/addons/controls/TransformControls.js";
 const FEET = 0.3048;
 const DEGREES = Math.PI / 180;
 const LAYOUT_STORAGE_KEY = "recognition.layout.v1";
-const MASK_STORAGE_KEY = "recognition.layoutMask.v1";
 
 // Render layers decide which camera sees what.
 const LAYER_SOLID = 1;       // things that catch and block projector light
@@ -211,7 +214,7 @@ function defaultLayout() {
               fieldOfView: 82.1, ringDiameter: 0.56, ringBrightness: 0.6 },   // MX Brio at 90° diagonal
     visitor: { x: 0.0, z: 4.6, height: 1.75, yaw: 0 },
     room: { width: 12, depth: 16, height: 7.5, centreZ: 1, showWalls: true, roomLight: 0.45 },
-    projection: { content: "tracked", useMask: true, mirror: true },
+    projection: { content: "tracked", mirror: true },
   };
 }
 
@@ -263,7 +266,9 @@ const webcamVideo = document.createElement("video");
 webcamVideo.muted = true;
 webcamVideo.playsInline = true;
 
-let maskImage = null;   // an <img> or <canvas>; opaque parts let light through
+// The Scottsdale FaceMask.png, embedded in sculpture-model.js (used when Mask = "PNG file").
+const faceMaskImage = new Image();
+faceMaskImage.src = SCULPTURE.defaultMaskDataUrl;
 
 // Face tracking: the installation's own engine and saved settings (see recognition-engine.js).
 const trackingSettings = RecognitionEngine.loadSettings();
@@ -384,12 +389,8 @@ function makeHelper(object) {
 
 /** Unpacks the sculpture triangles from sculpture-model.js. */
 function buildSculptureGeometry() {
-  const bytes = Uint8Array.from(atob(SCULPTURE.positionsInt16Base64), character => character.charCodeAt(0));
-  const packed = new Int16Array(bytes.buffer);
-  const positions = new Float32Array(packed.length);
-  for (let i = 0; i < packed.length; i++) {
-    positions[i] = (packed[i] / 32767) * SCULPTURE.halfSize[i % 3];
-  }
+  // Same unpacking the show uses for its outline mask, so both see the same triangles.
+  const positions = RecognitionEngine.sculpturePositions();
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.computeBoundingBox();
@@ -628,14 +629,34 @@ function eyeTargetsFromLayout() {
   }).sort((a, b) => a.x - b.x);
 }
 
-/** Saves the eye targets into the show's settings whenever the layout moves them. */
-function updateEyeTargets() {
+/**
+ * The sculpture → projector-picture matrix the show uses to draw the outline mask:
+ * projector lens × projector position × sculpture position, as 16 numbers.
+ */
+function sculptureToProjectorMatrix() {
+  projectorCamera.updateMatrixWorld();
+  sculptureGroup.updateMatrixWorld();
+  const matrix = new THREE.Matrix4()
+    .multiplyMatrices(projectorCamera.projectionMatrix, new THREE.Matrix4().copy(projectorCamera.matrixWorld).invert())
+    .multiply(sculptureGroup.matrixWorld);
+  return matrix.elements.map(value => Number(value.toPrecision(7)));
+}
+
+/**
+ * Copies what the layout decides into the show's settings: eye targets, the outline-mask
+ * matrix and "Turn output". Saved whenever they change, and carried by Gallery Mode links.
+ */
+function updateShowSettingsFromLayout() {
   const [left, right] = eyeTargetsFromLayout();
   const round = value => Math.round(value * 1000) / 1000;
-  const targets = { eyeTargetLeftX: round(left.x), eyeTargetLeftY: round(left.y),
-                    eyeTargetRightX: round(right.x), eyeTargetRightY: round(right.y) };
-  if (Object.entries(targets).some(([key, value]) => trackingSettings[key] !== value)) {
-    Object.assign(trackingSettings, targets);
+  const fromLayout = {
+    eyeTargetLeftX: round(left.x), eyeTargetLeftY: round(left.y),
+    eyeTargetRightX: round(right.x), eyeTargetRightY: round(right.y),
+    outputRotation: layout.projector.softwareTurn,
+    sculptureToProjector: sculptureToProjectorMatrix(),
+  };
+  if (JSON.stringify(fromLayout) !== JSON.stringify(Object.fromEntries(Object.keys(fromLayout).map(k => [k, trackingSettings[k]])))) {
+    Object.assign(trackingSettings, fromLayout);
     RecognitionEngine.saveSettings(trackingSettings);
   }
 }
@@ -661,18 +682,13 @@ function applyLayout() {
   updateWebcamLens();
   updateStands();
   updateRoom();
-  updateEyeTargets();
+  updateShowSettingsFromLayout();
   updateMeasurements();
 }
 
 function layoutChanged() {
   applyLayout();
   saveLayout();
-  // "Turn output" means the same thing on both pages; keep the show's setting in step.
-  if (trackingSettings.outputRotation !== layout.projector.softwareTurn) {
-    trackingSettings.outputRotation = layout.projector.softwareTurn;
-    RecognitionEngine.saveSettings(trackingSettings);
-  }
 }
 
 // ===== Drawing the projected picture =====
@@ -744,6 +760,35 @@ function drawTrackedFace(context, width, height) {
   tracker.draw(context, width, height);
 }
 
+// The outline takes a moment to redraw, so while something is being dragged it is
+// refreshed at most a few times a second.
+let outlineForPicture = null, outlineDrawnAt = 0;
+
+function currentOutline(width, height) {
+  const now = performance.now();
+  if (!outlineForPicture || now - outlineDrawnAt > 150) {
+    outlineForPicture = RecognitionEngine.sculptureOutline(width, height, trackingSettings);
+    outlineDrawnAt = now;
+  }
+  return outlineForPicture;
+}
+
+/** Same masking as index.html, following the show's Mask setting. */
+function applyShowMask(context, width, height) {
+  const mode = trackingSettings.maskMode;
+  if (mode === "none") return;
+  context.globalCompositeOperation = "destination-in";
+  if (mode === "oval") {
+    context.beginPath();
+    context.ellipse(width / 2, height / 2, width * 0.42, height * 0.46, 0, 0, Math.PI * 2);
+    context.fill();
+  } else {
+    const mask = mode === "sculpture" ? currentOutline(width, height) : faceMaskImage;
+    if (mask) context.drawImage(mask, 0, 0, width, height);
+  }
+  context.globalCompositeOperation = "source-over";
+}
+
 function drawProjectedPicture() {
   resizeContentCanvas();
   const degrees = Number(layout.projector.softwareTurn);
@@ -765,11 +810,7 @@ function drawProjectedPicture() {
   else if (content === "grid") drawTestGrid(context, uprightWidth, uprightHeight);
   else { context.fillStyle = "#fff"; context.fillRect(0, 0, uprightWidth, uprightHeight); }
 
-  if (layout.projection.useMask && maskImage) {
-    context.globalCompositeOperation = "destination-in";
-    context.drawImage(maskImage, 0, 0, uprightWidth, uprightHeight);
-    context.globalCompositeOperation = "source-over";
-  }
+  applyShowMask(context, uprightWidth, uprightHeight);
   contentTexture.needsUpdate = true;
 }
 
@@ -1009,7 +1050,6 @@ const PROJECTION_FIELDS = [
   { key: "content", label: "Picture", kind: "select",
     options: [["tracked", "Live webcam, face-tracked (like the show)"], ["camera", "Live webcam, whole picture"],
               ["grid", "Test grid (check TOP)"], ["white", "Plain white"]] },
-  { key: "useMask", label: "Use mask", kind: "checkbox" },
   { key: "mirror", label: "Mirror webcam", kind: "checkbox" },
 ];
 
@@ -1114,6 +1154,11 @@ function buildAllPanels() {
   const tracking = document.getElementById("trackingFields");
   tracking.innerHTML = "";
   trackingFields().forEach(field => buildField("__tracking", field, tracking));
+  const mask = document.getElementById("maskFields");
+  mask.innerHTML = "";
+  const maskDefinition = RecognitionEngine.SETTING_DEFINITIONS.find(d => d.key === "maskMode");
+  buildField("__tracking", { ...maskDefinition, kind: "select", help: null,
+    onChange: () => { RecognitionEngine.saveSettings(trackingSettings); outlineForPicture = null; } }, mask);
   const room = document.getElementById("roomFields");
   room.innerHTML = "";
   buildUnitsField(room);
@@ -1238,123 +1283,24 @@ function updateMeasurements() {
   }
 }
 
-// ===== Mask: load, make from the projector's view, download =====
+// ===== Mask download =====
 
-const maskPreview = document.getElementById("maskPreview");
-const maskStatus = document.getElementById("maskStatus");
-
-function useMask(imageOrCanvas, description) {
-  maskImage = imageOrCanvas;
-  maskPreview.src = imageOrCanvas instanceof HTMLCanvasElement ? imageOrCanvas.toDataURL() : imageOrCanvas.src;
-  maskPreview.style.display = "block";
-  maskStatus.textContent = description;
-}
-
-function loadMaskFromDataUrl(dataUrl, description) {
-  const image = new Image();
-  image.onload = () => useMask(image, description);
-  image.src = dataUrl;
-}
-
-function loadStartingMask() {
-  const saved = localStorage.getItem(MASK_STORAGE_KEY);
-  if (saved) loadMaskFromDataUrl(saved, "Using the mask you made or loaded earlier.");
-  else loadMaskFromDataUrl(SCULPTURE.defaultMaskDataUrl, "Using FaceMask.png (the Scottsdale mask).");
-}
-
-function rememberMask(dataUrl) {
-  try { localStorage.setItem(MASK_STORAGE_KEY, dataUrl); } catch { /* too big to keep; fine for this session */ }
-}
-
-/**
- * Renders the sculpture alone, in white, from the projector, at full projector resolution,
- * then turns it upright (undoing "Turn output") so it can be used as index.html's mask.png.
- */
-function makeMaskFromProjectorView() {
-  const width = 1920, height = Math.round(1920 / aspectRatio());
-  const target = new THREE.WebGLRenderTarget(width, height);
-  const whiteMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-
-  const savedLayers = projectorCamera.layers.mask;
-  projectorCamera.layers.set(LAYER_SCULPTURE);
-  scene.overrideMaterial = whiteMaterial;
-  const savedBackground = scene.background;
-  scene.background = null;
-  renderer.setRenderTarget(target);
-  renderer.setScissorTest(false);
-  renderer.setClearColor(0x000000, 0);
-  renderer.clear();
-  renderer.render(scene, projectorCamera);
-  const pixels = new Uint8Array(width * height * 4);
-  renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
-  renderer.setRenderTarget(null);
-  renderer.setClearColor(0x000000, 1);
-  scene.background = savedBackground;
-  scene.overrideMaterial = null;
-  projectorCamera.layers.mask = savedLayers;
-  target.dispose();
-  fillEnclosedHoles(pixels, width, height);
-
-  // WebGL rows run bottom-up; canvas rows run top-down.
-  const projectorCanvas = document.createElement("canvas");
-  projectorCanvas.width = width;
-  projectorCanvas.height = height;
-  const projectorContext = projectorCanvas.getContext("2d");
-  const image = projectorContext.createImageData(width, height);
-  const rowBytes = width * 4;
-  for (let row = 0; row < height; row++) {
-    image.data.set(pixels.subarray((height - 1 - row) * rowBytes, (height - row) * rowBytes), row * rowBytes);
-  }
-  projectorContext.putImageData(image, 0, 0);
-
-  const degrees = Number(layout.projector.softwareTurn);
-  const sideways = degrees === 90 || degrees === 270;
-  const uprightCanvas = document.createElement("canvas");
-  uprightCanvas.width = sideways ? height : width;
-  uprightCanvas.height = sideways ? width : height;
-  const uprightContext = uprightCanvas.getContext("2d");
-  uprightContext.translate(uprightCanvas.width / 2, uprightCanvas.height / 2);
-  uprightContext.rotate(-degrees * DEGREES);
-  uprightContext.drawImage(projectorCanvas, -width / 2, -height / 2);
-
-  const dataUrl = uprightCanvas.toDataURL("image/png");
-  rememberMask(dataUrl);
-  useMask(uprightCanvas, `Made from the projector's view (${uprightCanvas.width}×${uprightCanvas.height}). ` +
-    "Download it and save it as mask.png next to index.html.");
-}
-
-/**
- * The sculpture is built from 38 separate panels, and thin seams between them show up as
- * see-through specks in the silhouette. Anything transparent that can't be reached from
- * the image border is one of those specks, so it is filled in. Real dips in the outline
- * (around the chin, ears) touch the outside and are left alone.
- */
-function fillEnclosedHoles(pixels, width, height) {
-  const isClear = index => pixels[index * 4 + 3] < 128;
-  const outside = new Uint8Array(width * height);
-  const stack = [];
-  const visit = index => { if (!outside[index] && isClear(index)) { outside[index] = 1; stack.push(index); } };
-  for (let x = 0; x < width; x++) { visit(x); visit((height - 1) * width + x); }
-  for (let y = 0; y < height; y++) { visit(y * width); visit(y * width + width - 1); }
-  while (stack.length > 0) {
-    const index = stack.pop();
-    const x = index % width;
-    if (x > 0) visit(index - 1);
-    if (x < width - 1) visit(index + 1);
-    if (index >= width) visit(index - width);
-    if (index < width * (height - 1)) visit(index + width);
-  }
-  for (let index = 0; index < width * height; index++) {
-    if (!outside[index]) pixels.fill(255, index * 4, index * 4 + 4);
-  }
-}
-
+/** Saves the current mask as a full-resolution mask.png (a backup for index.html or OBS). */
 function downloadCurrentMask() {
-  if (!maskImage) return;
+  const sideways = ["90", "270"].includes(layout.projector.softwareTurn);
+  const nativeWidth = 1920, nativeHeight = Math.round(1920 / aspectRatio());
   const canvas = document.createElement("canvas");
-  canvas.width = maskImage.naturalWidth || maskImage.width;
-  canvas.height = maskImage.naturalHeight || maskImage.height;
-  canvas.getContext("2d").drawImage(maskImage, 0, 0);
+  canvas.width = sideways ? nativeHeight : nativeWidth;
+  canvas.height = sideways ? nativeWidth : nativeHeight;
+  const context = canvas.getContext("2d");
+  if (trackingSettings.maskMode === "sculpture") {
+    // Drawn at full resolution rather than reusing the smaller on-screen copy.
+    context.drawImage(RecognitionEngine.sculptureOutline(canvas.width, canvas.height, trackingSettings), 0, 0);
+  } else {
+    context.fillStyle = "#fff";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    applyShowMask(context, canvas.width, canvas.height);
+  }
   canvas.toBlob(blob => downloadBlob(blob, "mask.png"), "image/png");
 }
 
@@ -1366,21 +1312,34 @@ function downloadBlob(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function setUpMaskButtons() {
-  const fileInput = document.getElementById("maskFileInput");
-  document.getElementById("makeMaskButton").addEventListener("click", makeMaskFromProjectorView);
-  document.getElementById("downloadMaskButton").addEventListener("click", downloadCurrentMask);
-  document.getElementById("uploadMaskButton").addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", () => {
-    const file = fileInput.files[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => { rememberMask(reader.result); loadMaskFromDataUrl(reader.result, `Using ${file.name}.`); };
-    reader.readAsDataURL(file);
+// ===== Gallery Mode =====
+
+/** The address of the show page with every setting packed in after "#gallery=". */
+function galleryModeLink() {
+  updateShowSettingsFromLayout();
+  return new URL("index.html#" + RecognitionEngine.galleryLinkFragment(trackingSettings), location.href).href;
+}
+
+function setGalleryStatus(text) {
+  document.getElementById("galleryStatus").textContent = text;
+}
+
+function setUpGalleryButtons() {
+  document.getElementById("startGalleryButton").addEventListener("click", () => {
+    window.open(galleryModeLink(), "_blank");
+    setGalleryStatus("Opened in a new tab. Click the picture once for full screen; press S there for settings.");
   });
-  document.getElementById("defaultMaskButton").addEventListener("click", () => {
-    localStorage.removeItem(MASK_STORAGE_KEY);
-    loadStartingMask();
+  document.getElementById("copyGalleryLinkButton").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(galleryModeLink());
+      setGalleryStatus("Link copied. Paste it into a bookmark, an email, or gallery-link.txt.");
+    } catch {
+      prompt("Copy this Gallery Mode link:", galleryModeLink());
+    }
+  });
+  document.getElementById("saveGalleryLinkButton").addEventListener("click", () => {
+    downloadBlob(new Blob([galleryModeLink() + "\n"], { type: "text/plain" }), "gallery-link.txt");
+    setGalleryStatus("Put gallery-link.txt next to \"Start Recognition.command\" on the gallery computer.");
   });
 }
 
@@ -1489,9 +1448,9 @@ buildSelectButtons();
 buildAllPanels();
 selectObject(selectedKey);
 setUpClickToSelect();
-setUpMaskButtons();
+setUpGalleryButtons();
 setUpLayoutButtons();
-loadStartingMask();
+document.getElementById("downloadMaskButton").addEventListener("click", downloadCurrentMask);
 applyLayout();
 
 document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));

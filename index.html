@@ -17,6 +17,9 @@
     - Mask:          mask.png next to this file, an uploaded PNG, or a built-in oval.
     - Sideways projector: the whole output can be turned 90°, 180° or 270°.
 
+  Gallery Mode: layout.html makes a link to this page with every setting packed in after
+  "#gallery=". Opening that link applies the setup and saves it in this browser.
+
   Keys: S = settings, F = full screen, D = camera preview with detections.
   Double-clicking the picture also opens the settings.
 
@@ -46,6 +49,14 @@
     pointer-events: none;
   }
   #statusMessage:empty { display: none; }
+
+  /* Shown for a few seconds at start-up. */
+  #startHint {
+    position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
+    padding: 8px 14px; border-radius: 8px;
+    background: rgba(0, 0, 0, 0.6); color: #cfd5da; font-size: 15px;
+    pointer-events: none; transition: opacity 1s;
+  }
 
   /* ===== Settings panel (hidden during the show) ===== */
   #settingsPanel {
@@ -88,6 +99,7 @@
 
 <canvas id="outputCanvas"></canvas>
 <div id="statusMessage">Starting…</div>
+<div id="startHint">Click the picture for full screen · S for settings</div>
 
 <aside id="settingsPanel">
   <h1>Recognition — settings</h1>
@@ -123,6 +135,8 @@
 
 <!-- Face finding, lock-on and framing, shared with layout.html. -->
 <script src="recognition-engine.js"></script>
+<!-- The sculpture's 3D model, for drawing its outline as the mask. -->
+<script src="sculpture-model.js"></script>
 <script type="module">
 // ===== Settings =====
 // The list of settings, and saving them, live in recognition-engine.js so the 3D layout
@@ -133,6 +147,19 @@ const MASK_STORAGE_KEY = "recognition.uploadedMask.v1";
 
 let settings = RecognitionEngine.loadSettings();
 const saveSettings = () => RecognitionEngine.saveSettings(settings);
+
+/**
+ * A Gallery Mode link (made in layout.html) carries the whole setup after "#gallery=".
+ * Apply it, keep it as this browser's settings, and tidy the address bar.
+ */
+function applyGalleryLink() {
+  const fromLink = RecognitionEngine.settingsFromGalleryFragment(location.hash);
+  if (!fromLink) return;
+  Object.assign(settings, fromLink);
+  saveSettings();
+  history.replaceState(null, "", location.pathname + location.search);
+}
+applyGalleryLink();
 
 // ===== Page elements =====
 
@@ -258,6 +285,9 @@ function applyMask(outputWidth, outputHeight) {
     outputContext.beginPath();
     outputContext.ellipse(outputWidth / 2, outputHeight / 2, outputWidth * 0.42, outputHeight * 0.46, 0, 0, Math.PI * 2);
     outputContext.fill();
+  } else if (settings.maskMode === "sculpture") {
+    const outline = RecognitionEngine.sculptureOutline(outputWidth, outputHeight, settings);
+    if (outline) outputContext.drawImage(outline, 0, 0);
   } else if (maskImage) {
     outputContext.drawImage(maskImage, 0, 0, outputWidth, outputHeight);
   }
@@ -327,6 +357,7 @@ function renderFrame(now) {
 function buildSettingsControls() {
   const container = document.getElementById("settingsControls");
   for (const definition of SETTING_DEFINITIONS) {
+    if (definition.type === "hidden") continue;   // set by layout.html, not by hand
     if (definition.group) {
       const heading = document.createElement("h2");
       heading.textContent = definition.group;
@@ -454,6 +485,15 @@ function scheduleReload() {
   if (settings.reloadHours > 0) reloadTimer = setTimeout(() => location.reload(), settings.reloadHours * 3600 * 1000);
 }
 
+/** A single click on the picture goes full screen (browsers only allow this after a click). */
+function enterFullscreenOnClick() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+}
+
+function fadeStartHint() {
+  setTimeout(() => { document.getElementById("startHint").style.opacity = "0"; }, 8000);
+}
+
 function toggleFullscreen() {
   if (document.fullscreenElement) document.exitFullscreen();
   else document.documentElement.requestFullscreen().catch(() => {});
@@ -487,6 +527,7 @@ updateCursorVisibility();
 document.addEventListener("keydown", handleKeyDown);
 document.addEventListener("mousemove", updateCursorVisibility);
 outputCanvas.addEventListener("dblclick", toggleSettingsPanel);
+outputCanvas.addEventListener("click", enterFullscreenOnClick);
 document.addEventListener("visibilitychange", keepScreenAwake);
 document.getElementById("fullscreenButton").addEventListener("click", toggleFullscreen);
 document.getElementById("resetSettingsButton").addEventListener("click", () => {
@@ -496,6 +537,7 @@ document.getElementById("resetSettingsButton").addEventListener("click", () => {
 });
 
 keepScreenAwake();
+fadeStartHint();
 startCamera();
 loadFaceDetector();
 requestAnimationFrame(renderFrame);
