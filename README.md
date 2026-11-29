@@ -34,6 +34,35 @@ and come back after a restart.
 
 Keys: **S** settings · **F** full screen.
 
+## Planning a gallery: `layout.html`
+
+A 3D model of the installation for dialling in a new space. Open `layout.html` in Chrome.
+
+- The **sculpture** is the real CAD model (`Tech & 3D Models/Recognition_YBF v3.step`).
+  The **projector**, **webcam + ring light** and a stand-in **visitor** start where they
+  were in Scottsdale. Click any of them, then drag the arrows (W move, E rotate) or type
+  exact positions in feet or metres.
+- The projector has the settings that matter for fitting a real lens: **throw ratio** (from
+  the spec sheet), **lens shift**, picture shape, and roll (90° = on its side).
+- The beam is simulated: the picture lands on the sculpture with its own shadows, spills onto
+  walls where the mask is bigger than the sculpture, and visitors cast shadows in it.
+- **What the projector shows:** live webcam (press *Start live webcam*), a test grid
+  (TOP should read upright on the sculpture), or plain white.
+- Small views show what the **webcam** and the **projector** see. *Measurements* gives the
+  throw distance, picture size at the sculpture, and how big a visitor's face is in the
+  webcam picture (the detector needs roughly 40 px or more).
+- **Make mask from projector view** draws the sculpture's exact silhouette as the projector
+  sees it in this layout. *Download mask.png* and put it next to `index.html`, and the
+  projected light will stop at the sculpture's edge. Re-make it whenever the projector or
+  sculpture moves.
+- *Save layout file* / *Open layout file* keep a layout per gallery as a small `.json` file.
+
+The face mesh in `sculpture-model.js` is generated from the STEP file by `tools/step_to_js.py`:
+
+```bash
+~/.local/bin/uv run --no-project --python 3.11 --with cadquery-ocp python tools/step_to_js.py "Tech & 3D Models/Recognition_YBF v3.step" sculpture-model.js 38 mask.png
+```
+
 ## How it finds faces
 
 Google's MediaPipe face detector (BlazeFace) runs in the browser. It shrinks what it looks at
@@ -54,7 +83,8 @@ caches them, but a gallery without internet is not guaranteed to work yet.
 - Recognition: New American Public Art (Dan Sternof Beyer, Bevan Weissman, Greg MacGlashing),
   with Wonderspaces, Scottsdale Arts and Canal Convergence.
 - Original OBS Face Tracker plugin: Norihiro Kamae.
-- Code in this folder: MIT License, see `LICENSE`.
+- Code in this folder: MIT License, see `LICENSE`. The sculpture design and CAD files belong to New American Public Art.
+- [three.js](https://threejs.org) `0.160.0` (MIT), loaded from jsDelivr, for the 3D layout page.
 - [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe) `0.10.14` and its face
   detector model: Apache License 2.0, by Google. Loaded from jsDelivr and Google Cloud Storage,
   not copied into this project.

@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<!--
+  Recognition — 3D layout planner.
+
+  A virtual gallery with the real face sculpture (converted from the STEP model), the
+  projector, the webcam with its ring light, and a stand-in visitor. Drag them around,
+  type exact positions, and see the projector's picture land on the sculpture, including
+  the shadows the sculpture and visitors cast in the beam.
+
+  What it's for:
+    - Dial in where the projector, camera and sculpture go in a new gallery.
+    - Check what the webcam sees and how big a visitor's face will be in its picture.
+    - Project the live webcam (through the mask) onto the virtual sculpture.
+    - Make a mask PNG that exactly matches the sculpture's outline as the projector
+      sees it, for index.html to use.
+
+  The default layout is the one in the Scottsdale 2025 CAD file (Recognition_YBF v3.step).
+
+  How the virtual projection works: every frame the scene is drawn once from the
+  projector's point of view to record how far away the nearest surface is in each
+  direction (a "shadow map"). Every surface then asks: am I inside the projector's
+  picture, and am I the nearest surface in that direction? If so, it is lit by the
+  matching pixel of the projected image.
+
+  Open source under the MIT License.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Recognition — 3D layout</title>
+<style>
+  /* ===== Page layout ===== */
+  :root {
+    --panel: #161b21; --panel-border: #2a323c; --text: #e6e9ec; --muted: #8a949e; --accent: #4fd1a5;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0b0d10; color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; font-size: 13px; }
+  body { display: flex; }
+  #viewport { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  #viewport canvas { display: block; width: 100%; height: 100%; }
+  #panel { width: 360px; flex: 0 0 360px; overflow-y: auto; background: var(--panel);
+    border-left: 1px solid var(--panel-border); padding: 12px 14px 30px; }
+  @media (max-width: 760px) {
+    body { flex-direction: column; }
+    #viewport { flex: 0 0 55vh; }
+    #panel { width: 100%; flex: 1; border-left: none; border-top: 1px solid var(--panel-border); }
+  }
+
+  /* ===== Overlays on the 3D view ===== */
+  #toolbar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; flex-wrap: wrap; gap: 6px; pointer-events: none; }
+  #toolbar > * { pointer-events: auto; }
+  #toolbar .spacer { flex: 1; }
+  .inset-label { position: absolute; font-size: 11px; color: #fff; background: rgba(0,0,0,0.6);
+    padding: 2px 6px; border-radius: 4px; pointer-events: none; }
+  #hint { position: absolute; right: 10px; bottom: 8px; color: var(--muted); font-size: 11px; text-align: right; pointer-events: none; }
+
+  /* ===== Panel contents ===== */
+  h1 { font-size: 17px; margin: 0 0 2px; }
+  .subtitle { color: var(--muted); margin: 0 0 6px; }
+  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin: 18px 0 6px; }
+  .field { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
+  .field .name { flex: 0 0 128px; }
+  .field input[type=number] { width: 80px; }
+  .field input[type=range] { flex: 1; min-width: 0; }
+  .field .value { flex: 0 0 44px; text-align: right; font-variant-numeric: tabular-nums; }
+  .field select { flex: 1; min-width: 0; }
+  .field .unit { color: var(--muted); }
+  .help { color: var(--muted); font-size: 11.5px; margin: 2px 0 6px; }
+  input[type=number], select { font: inherit; color: var(--text); background: #0f1317; border: 1px solid var(--panel-border); border-radius: 5px; padding: 3px 5px; }
+  button { font: inherit; color: var(--text); background: #26303a; border: 1px solid var(--panel-border);
+    border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.selected { background: var(--accent); color: #0b1a14; border-color: var(--accent); font-weight: 600; }
+  .button-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+  #measurements { font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; white-space: pre-line; line-height: 1.55; }
+  #measurements .warning { color: #f2b45a; }
+  #maskPreview { width: 100%; max-height: 200px; object-fit: contain; background: #000; border-radius: 6px; display: none; margin-top: 6px; }
+  .footer-note { color: var(--muted); font-size: 11.5px; margin-top: 22px; }
+  .footer-note a { color: var(--accent); }
+</style>
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  } }
+</script>
+<!-- The sculpture mesh and default mask, as a script so it loads from file:// too. -->
+<script src="sculpture-model.js"></script>
+</head>
+<body>
+
+<div id="viewport">
+  <div id="toolbar">
+    <button data-view="overview" class="selected">Overview</button>
+    <button data-view="visitor">Visitor's eyes</button>
+    <button data-view="top">Top</button>
+    <button data-view="side">Side</button>
+    <span class="spacer"></span>
+    <button id="moveModeButton" class="selected" title="W">Move</button>
+    <button id="rotateModeButton" title="E">Rotate</button>
+  </div>
+  <div id="webcamInsetLabel" class="inset-label">Webcam view</div>
+  <div id="projectorInsetLabel" class="inset-label">Projector view</div>
+  <div id="hint">Click an object to select it · drag the arrows to move · W move · E rotate<br>
+    Drag empty space to orbit · right-drag to pan · scroll to zoom</div>
+</div>
+
+<aside id="panel">
+  <h1>Recognition — 3D layout</h1>
+  <p class="subtitle">Plan the gallery: sculpture, projector, webcam and ring light.
+    Everything you change is saved in this browser.</p>
+
+  <h2>Select</h2>
+  <div class="button-row" id="selectButtons"></div>
+
+  <h2 id="selectedTitle">Selected</h2>
+  <div id="selectedFields"></div>
+  <div class="button-row" id="selectedActions"></div>
+
+  <h2>Measurements</h2>
+  <div id="measurements"></div>
+
+  <h2>What the projector shows</h2>
+  <div id="projectionFields"></div>
+  <div class="button-row">
+    <button id="startWebcamButton">Start live webcam</button>
+  </div>
+
+  <h2>Mask</h2>
+  <p class="help">The mask decides where light leaves the projector. Ideally its edge sits
+    exactly on the sculpture's outline. "Make mask from projector view" draws the sculpture's
+    silhouette as the projector sees it in this layout, so it matches by construction.</p>
+  <div class="button-row">
+    <button id="makeMaskButton">Make mask from projector view</button>
+    <button id="downloadMaskButton">Download mask.png</button>
+  </div>
+  <div class="button-row">
+    <input id="maskFileInput" type="file" accept="image/png" hidden>
+    <button id="uploadMaskButton">Load a mask PNG…</button>
+    <button id="defaultMaskButton">Back to FaceMask.png</button>
+  </div>
+  <img id="maskPreview" alt="Current mask">
+  <p class="help" id="maskStatus"></p>
+
+  <h2>Gallery</h2>
+  <div id="roomFields"></div>
+
+  <h2>Layout file</h2>
+  <div class="button-row">
+    <button id="exportLayoutButton">Save layout file…</button>
+    <input id="layoutFileInput" type="file" accept="application/json,.json" hidden>
+    <button id="importLayoutButton">Open layout file…</button>
+    <button id="resetLayoutButton">Reset to Scottsdale layout</button>
+  </div>
+
+  <p class="footer-note">
+    Recognition by New American Public Art. 3D rendering with three.js (MIT).<br>
+    Open source under the MIT License — see the <a href="LICENSE">LICENSE</a> file.
+    Back to the <a href="index.html">installation page</a>.
+  </p>
+</aside>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { TransformControls } from "three/addons/controls/TransformControls.js";
+
+// ===== Constants =====
+
+const FEET = 0.3048;
+const DEGREES = Math.PI / 180;
+const LAYOUT_STORAGE_KEY = "recognition.layout.v1";
+const MASK_STORAGE_KEY = "recognition.layoutMask.v1";
+
+// Render layers decide which camera sees what.
+const LAYER_SOLID = 1;       // things that catch and block projector light
+const LAYER_SCULPTURE = 2;   // the sculpture alone, for making the mask
+const LAYER_HELPERS = 3;     // frustum lines and other guides, main view only
+
+const SCULPTURE = window.RECOGNITION_SCULPTURE;
+const VISITOR_FACE_HEIGHT = 0.22;   // chin to hairline, metres, for face-size estimates
+
+// ===== Layout (everything the user can change) =====
+// Positions are in metres, angles in degrees. Yaw 0 faces the sculpture (−Z).
+// Defaults come from the Scottsdale CAD file.
+
+function defaultLayout() {
+  const [sx, sy, sz] = SCULPTURE.originalCentre;
+  return {
+    units: "ft",
+    sculpture: { x: sx, y: sy, z: sz, yaw: 0, pitch: 0, roll: 0 },
+    projector: { x: 0.10, y: 2.58, z: 5.73, yaw: 0, pitch: 12.5, roll: 90,
+                 throwRatio: 2.2, lensShift: 0, aspect: "16:9", softwareTurn: "90",
+                 brightness: 1.2, showStand: true },
+    webcam: { x: 0.0, y: 1.77, z: 3.03, yaw: 180, pitch: 0, roll: 0,
+              fieldOfView: 78, ringDiameter: 0.56, ringBrightness: 0.6 },
+    visitor: { x: 0.0, z: 4.6, height: 1.75, yaw: 0 },
+    room: { width: 12, depth: 16, height: 7.5, centreZ: 1, showWalls: true, roomLight: 0.45 },
+    projection: { content: "camera", useMask: true, mirror: true },
+  };
+}
+
+let layout = loadLayout();
+
+function loadLayout() {
+  const defaults = defaultLayout();
+  try {
+    const saved = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}");
+    // Merge section by section so new settings get their defaults.
+    for (const section of Object.keys(defaults)) {
+      if (typeof defaults[section] === "object") defaults[section] = { ...defaults[section], ...(saved[section] || {}) };
+      else if (saved[section] !== undefined) defaults[section] = saved[section];
+    }
+  } catch { /* fall back to defaults */ }
+  return defaults;
+}
+
+function saveLayout() {
+  localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
+}
+
+// ===== Renderer, scene and main camera =====
+
+const viewport = document.getElementById("viewport");
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+viewport.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d10);
+
+const mainCamera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
+mainCamera.position.set(10, 6, 12);
+[0, LAYER_SOLID, LAYER_SCULPTURE, LAYER_HELPERS].forEach(layer => mainCamera.layers.enable(layer));
+
+const orbitControls = new OrbitControls(mainCamera, renderer.domElement);
+orbitControls.target.set(0, 2.5, 0);
+orbitControls.enableDamping = true;
+
+// ===== Projected image (a 2D canvas the projector "shows") =====
+
+const contentCanvas = document.createElement("canvas");
+const contentContext = contentCanvas.getContext("2d");
+const contentTexture = new THREE.CanvasTexture(contentCanvas);
+contentTexture.colorSpace = THREE.SRGBColorSpace;
+
+const webcamVideo = document.createElement("video");
+webcamVideo.muted = true;
+webcamVideo.playsInline = true;
+
+let maskImage = null;   // an <img> or <canvas>; opaque parts let light through
+
+// ===== Projector "shadow map" =====
+// Depth of the nearest surface in every direction the projector shines.
+
+const PROJECTOR_NEAR = 0.1, PROJECTOR_FAR = 60;
+const depthTarget = new THREE.WebGLRenderTarget(2048, 2048);
+depthTarget.depthTexture = new THREE.DepthTexture(2048, 2048);
+const depthOnlyMaterial = new THREE.MeshBasicMaterial({ colorWrite: false });
+
+// ===== Surface material that catches projector light =====
+// Shared uniform objects: changing a value here updates every surface at once.
+
+const lightingUniforms = {
+  projectorImage: { value: contentTexture },
+  projectorDepth: { value: depthTarget.depthTexture },
+  projectorViewProjection: { value: new THREE.Matrix4() },
+  projectorPosition: { value: new THREE.Vector3() },
+  projectorNear: { value: PROJECTOR_NEAR },
+  projectorFar: { value: PROJECTOR_FAR },
+  projectorBrightness: { value: 1 },
+  roomLight: { value: 0.25 },
+  ringLightPosition: { value: new THREE.Vector3() },
+  ringLightStrength: { value: 0.6 },
+};
+
+const RECEIVER_VERTEX_SHADER = /* glsl */ `
+  varying vec3 vWorldPosition;
+  void main() {
+    vec4 worldPosition = modelMatrix * vec4(position, 1.0);
+    vWorldPosition = worldPosition.xyz;
+    gl_Position = projectionMatrix * viewMatrix * worldPosition;
+  }
+`;
+
+const RECEIVER_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 baseColour;
+  uniform sampler2D projectorImage;
+  uniform sampler2D projectorDepth;
+  uniform mat4 projectorViewProjection;
+  uniform vec3 projectorPosition;
+  uniform float projectorNear, projectorFar, projectorBrightness;
+  uniform float roomLight;
+  uniform vec3 ringLightPosition;
+  uniform float ringLightStrength;
+  varying vec3 vWorldPosition;
+
+  // The depth texture stores non-linear depth; turn it back into a distance.
+  float toDistance(float storedDepth) {
+    float ndcZ = storedDepth * 2.0 - 1.0;
+    return 2.0 * projectorNear * projectorFar /
+           (projectorFar + projectorNear - ndcZ * (projectorFar - projectorNear));
+  }
+
+  void main() {
+    // Flat normal from screen-space slopes: gives the sculpture its crisp facets.
+    vec3 normal = normalize(cross(dFdx(vWorldPosition), dFdy(vWorldPosition)));
+    if (dot(normal, cameraPosition - vWorldPosition) < 0.0) normal = -normal;
+
+    // Dim gallery light, a little brighter on upward-facing surfaces.
+    vec3 light = vec3(roomLight * (0.55 + 0.45 * normal.y));
+
+    // Ring light: a soft point light that fades with distance.
+    vec3 toRing = ringLightPosition - vWorldPosition;
+    float ringDistance = length(toRing);
+    light += ringLightStrength * max(dot(normal, toRing / ringDistance), 0.0) / (1.0 + ringDistance * ringDistance);
+
+    // Projector: inside its picture, and the nearest surface in that direction?
+    vec4 projectorClip = projectorViewProjection * vec4(vWorldPosition, 1.0);
+    if (projectorClip.w > 0.0) {
+      vec3 ndc = projectorClip.xyz / projectorClip.w;
+      if (abs(ndc.x) < 1.0 && abs(ndc.y) < 1.0) {
+        vec2 imagePosition = ndc.xy * 0.5 + 0.5;
+        float nearestDistance = toDistance(texture2D(projectorDepth, imagePosition).r);
+        float myDistance = projectorClip.w;
+        float bias = 0.02 + myDistance * 0.004;
+        if (myDistance <= nearestDistance + bias) {
+          float facing = abs(dot(normal, normalize(projectorPosition - vWorldPosition)));
+          light += texture2D(projectorImage, imagePosition).rgb * projectorBrightness * facing;
+        }
+      }
+    }
+
+    gl_FragColor = vec4(baseColour * light, 1.0);
+    #include <colorspace_fragment>
+  }
+`;
+
+/** `side`: walls use FrontSide so you can look into the room through them from outside. */
+function createReceiverMaterial(colour, side = THREE.DoubleSide) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...lightingUniforms, baseColour: { value: new THREE.Color(colour) } },
+    vertexShader: RECEIVER_VERTEX_SHADER,
+    fragmentShader: RECEIVER_FRAGMENT_SHADER,
+    side,
+  });
+}
+
+/** Puts a mesh (and its children) on the layers that catch and block projector light. */
+function makeSolid(object, alsoSculptureLayer = false) {
+  object.traverse(child => {
+    child.layers.set(LAYER_SOLID);
+    if (alsoSculptureLayer) child.layers.enable(LAYER_SCULPTURE);
+  });
+  return object;
+}
+
+function makeHelper(object) {
+  object.traverse(child => child.layers.set(LAYER_HELPERS));
+  return object;
+}
+
+// ===== Building the objects =====
+
+/** Unpacks the sculpture triangles from sculpture-model.js. */
+function buildSculptureGeometry() {
+  const bytes = Uint8Array.from(atob(SCULPTURE.positionsInt16Base64), character => character.charCodeAt(0));
+  const packed = new Int16Array(bytes.buffer);
+  const positions = new Float32Array(packed.length);
+  for (let i = 0; i < packed.length; i++) {
+    positions[i] = (packed[i] / 32767) * SCULPTURE.halfSize[i % 3];
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+const sculptureGroup = new THREE.Group();
+sculptureGroup.add(makeSolid(new THREE.Mesh(buildSculptureGeometry(), createReceiverMaterial(0xe9e7e2)), true));
+sculptureGroup.userData.layoutKey = "sculpture";
+scene.add(sculptureGroup);
+
+// --- Projector: a box with a lens, plus the camera that defines its picture ---
+const projectorGroup = new THREE.Group();
+projectorGroup.userData.layoutKey = "projector";
+{
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.14, 0.30), new THREE.MeshStandardMaterial({ color: 0x30353b }));
+  body.position.z = 0.15;   // lens sits at the group origin, body behind it
+  const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.05, 0.04, 24), new THREE.MeshStandardMaterial({ color: 0x111111 }));
+  lens.rotation.x = Math.PI / 2;
+  lens.position.set(0.08, 0, 0.01);
+  projectorGroup.add(body, lens);
+}
+const projectorCamera = new THREE.PerspectiveCamera();
+projectorCamera.layers.enable(LAYER_SOLID);
+projectorCamera.layers.enable(LAYER_SCULPTURE);
+projectorGroup.add(projectorCamera);
+scene.add(projectorGroup);
+
+const projectorStand = makeSolid(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), createReceiverMaterial(0x2a2d31)));
+projectorStand.layers.set(0);   // the stand never blocks its own projector
+scene.add(projectorStand);
+
+const projectorFrustumLines = makeHelper(new THREE.LineSegments(new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0xf2b45a, transparent: true, opacity: 0.6 })));
+projectorGroup.add(projectorFrustumLines);
+
+// --- Webcam with ring light, on a tripod ---
+const webcamGroup = new THREE.Group();
+webcamGroup.userData.layoutKey = "webcam";
+const ringLightMesh = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 12, 64),
+  new THREE.MeshBasicMaterial({ color: 0xfff6e0 }));
+{
+  const webcamBody = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.03, 0.035), new THREE.MeshStandardMaterial({ color: 0x1b1b1b }));
+  const webcamLens = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.01, 16), new THREE.MeshStandardMaterial({ color: 0x3a6ea5 }));
+  webcamLens.rotation.x = Math.PI / 2;
+  webcamLens.position.z = -0.02;
+  webcamGroup.add(makeSolid(webcamBody), webcamLens, makeSolid(ringLightMesh));
+}
+const webcamCamera = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 100);
+[0, LAYER_SOLID, LAYER_SCULPTURE].forEach(layer => webcamCamera.layers.enable(layer));
+webcamGroup.add(webcamCamera);
+const webcamFrustumLines = makeHelper(new THREE.LineSegments(new THREE.BufferGeometry(),
+  new THREE.LineBasicMaterial({ color: 0x5aa0ff, transparent: true, opacity: 0.6 })));
+webcamGroup.add(webcamFrustumLines);
+scene.add(webcamGroup);
+
+const tripod = new THREE.Group();
+{
+  const tripodMaterial = createReceiverMaterial(0x222428);
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1, 12), tripodMaterial);
+  pole.name = "pole";
+  tripod.add(pole);
+  for (let i = 0; i < 3; i++) {
+    const angle = (i / 3) * Math.PI * 2;
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.75, 8), tripodMaterial);
+    leg.position.set(Math.cos(angle) * 0.2, 0.3, Math.sin(angle) * 0.2);
+    leg.rotation.set(Math.sin(angle) * 0.6, 0, -Math.cos(angle) * 0.6);
+    tripod.add(leg);
+  }
+}
+scene.add(makeSolid(tripod));
+
+// --- Visitor stand-in: 1.75 m tall, facing the sculpture ---
+const visitorGroup = new THREE.Group();
+visitorGroup.userData.layoutKey = "visitor";
+{
+  const skin = createReceiverMaterial(0xc9a58a);
+  const clothes = createReceiverMaterial(0x5b6470);
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.19, 0.95, 6, 16), clothes);
+  body.position.y = 0.19 + 0.475 + 0.15;
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.11, 24, 16), skin);
+  head.position.y = 1.63;
+  head.scale.set(0.85, 1.05, 0.95);
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 12), skin);
+  nose.rotation.x = -Math.PI / 2;
+  nose.position.set(0, 1.62, -0.11);
+  visitorGroup.add(body, head, nose);
+}
+scene.add(makeSolid(visitorGroup));
+
+// --- Gallery room: floor and three walls ---
+const roomGroup = new THREE.Group();
+const floorMesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), createReceiverMaterial(0x4a4d51, THREE.FrontSide));
+floorMesh.rotation.x = -Math.PI / 2;
+const wallMaterial = createReceiverMaterial(0x6e7176, THREE.FrontSide);
+const backWall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), wallMaterial);
+const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), wallMaterial);
+const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), wallMaterial);
+roomGroup.add(floorMesh, backWall, leftWall, rightWall);
+scene.add(makeSolid(roomGroup));
+
+const floorGrid = makeHelper(new THREE.GridHelper(40, 40, 0x3a4048, 0x252a30));
+floorGrid.position.y = 0.002;
+scene.add(floorGrid);
+
+// Plain lights for the non-receiving parts (projector body, webcam lens).
+scene.add(new THREE.HemisphereLight(0xffffff, 0x333333, 1.2));
+
+// ===== Applying the layout to the 3D objects =====
+
+function placeObject(group, settings) {
+  group.position.set(settings.x, settings.y ?? 0, settings.z);
+  group.rotation.set((settings.pitch || 0) * DEGREES, (settings.yaw || 0) * DEGREES, (settings.roll || 0) * DEGREES, "YXZ");
+}
+
+function aspectRatio() {
+  const [width, height] = layout.projector.aspect.split(":").map(Number);
+  return width / height;
+}
+
+/**
+ * The projector's picture at 1 m from the lens, in the projector's own (unrotated) frame.
+ * Throw ratio = distance ÷ picture width. Lens shift moves the picture up by that many
+ * picture heights (most projectors throw slightly upward).
+ */
+function projectorPictureAtOneMetre() {
+  const width = 1 / layout.projector.throwRatio;
+  const height = width / aspectRatio();
+  const shift = layout.projector.lensShift * height;
+  return { left: -width / 2, right: width / 2, bottom: -height / 2 + shift, top: height / 2 + shift, width, height };
+}
+
+function updateProjectorLens() {
+  const picture = projectorPictureAtOneMetre();
+  const near = PROJECTOR_NEAR;
+  projectorCamera.near = near;
+  projectorCamera.far = PROJECTOR_FAR;
+  projectorCamera.projectionMatrix.makePerspective(
+    picture.left * near, picture.right * near, picture.top * near, picture.bottom * near, near, PROJECTOR_FAR);
+  projectorCamera.projectionMatrixInverse.copy(projectorCamera.projectionMatrix).invert();
+
+  // Outline of the beam, drawn out to the sculpture.
+  const reach = projectorGroup.position.distanceTo(sculptureGroup.position) + 1;
+  setFrustumLines(projectorFrustumLines, picture, reach);
+}
+
+function webcamVerticalFieldOfView() {
+  const horizontal = layout.webcam.fieldOfView * DEGREES;
+  return 2 * Math.atan(Math.tan(horizontal / 2) / (16 / 9)) / DEGREES;
+}
+
+function updateWebcamLens() {
+  webcamCamera.fov = webcamVerticalFieldOfView();
+  webcamCamera.aspect = 16 / 9;
+  webcamCamera.updateProjectionMatrix();
+  const halfHeight = Math.tan((webcamCamera.fov / 2) * DEGREES);
+  const halfWidth = halfHeight * (16 / 9);
+  setFrustumLines(webcamFrustumLines, { left: -halfWidth, right: halfWidth, bottom: -halfHeight, top: halfHeight }, 5);
+}
+
+/** Draws a pyramid of lines from the lens out to a rectangle `reach` metres away. */
+function setFrustumLines(lines, picture, reach) {
+  const corners = [
+    [picture.left, picture.bottom], [picture.right, picture.bottom],
+    [picture.right, picture.top], [picture.left, picture.top],
+  ].map(([x, y]) => [x * reach, y * reach, -reach]);
+  const points = [];
+  corners.forEach((corner, i) => {
+    points.push(0, 0, 0, ...corner);                          // lens to corner
+    points.push(...corner, ...corners[(i + 1) % 4]);          // edge of the picture
+  });
+  lines.geometry.setAttribute("position", new THREE.Float32BufferAttribute(points, 3));
+}
+
+function updateStands() {
+  const projectorBottom = layout.projector.y - 0.08;
+  projectorStand.visible = layout.projector.showStand && projectorBottom > 0.05;
+  projectorStand.scale.set(0.6, Math.max(0.01, projectorBottom), 0.6);
+  projectorStand.position.set(layout.projector.x, projectorBottom / 2, layout.projector.z + 0.15);
+
+  const poleHeight = Math.max(0.05, layout.webcam.y - layout.webcam.ringDiameter / 2 - 0.02);
+  const pole = tripod.getObjectByName("pole");
+  pole.scale.y = poleHeight;
+  pole.position.y = poleHeight / 2;
+  tripod.position.set(layout.webcam.x, 0, layout.webcam.z);
+}
+
+function updateRoom() {
+  const { width, depth, height, centreZ, showWalls } = layout.room;
+  floorMesh.scale.set(width, depth, 1);
+  floorMesh.position.set(0, 0, centreZ);
+  backWall.scale.set(width, height, 1);
+  backWall.position.set(0, height / 2, centreZ - depth / 2);
+  leftWall.scale.set(depth, height, 1);
+  leftWall.rotation.y = Math.PI / 2;
+  leftWall.position.set(-width / 2, height / 2, centreZ);
+  rightWall.scale.set(depth, height, 1);
+  rightWall.rotation.y = -Math.PI / 2;
+  rightWall.position.set(width / 2, height / 2, centreZ);
+  [backWall, leftWall, rightWall].forEach(wall => { wall.visible = showWalls; });
+}
+
+/** Pushes every layout value into the scene. Called after any change. */
+function applyLayout() {
+  placeObject(sculptureGroup, layout.sculpture);
+  placeObject(projectorGroup, layout.projector);
+  placeObject(webcamGroup, layout.webcam);
+  placeObject(visitorGroup, { ...layout.visitor, y: 0, pitch: 0, roll: 0 });
+  visitorGroup.scale.setScalar(layout.visitor.height / 1.75);
+
+  ringLightMesh.scale.setScalar(layout.webcam.ringDiameter / 2);
+  ringLightMesh.scale.z = 1;
+  lightingUniforms.projectorBrightness.value = layout.projector.brightness;
+  lightingUniforms.ringLightStrength.value = layout.webcam.ringBrightness;
+  lightingUniforms.roomLight.value = layout.room.roomLight;
+
+  scene.updateMatrixWorld(true);
+  updateProjectorLens();
+  updateWebcamLens();
+  updateStands();
+  updateRoom();
+  updateMeasurements();
+}
+
+function layoutChanged() {
+  applyLayout();
+  saveLayout();
+}
+
+// ===== Drawing the projected picture =====
+// Same steps as index.html: draw the upright picture, cut it with the mask, then turn it
+// by the software rotation ("Turn output") so it comes out right on a sideways projector.
+
+function resizeContentCanvas() {
+  const width = 1280, height = Math.round(1280 / aspectRatio());
+  if (contentCanvas.width !== width || contentCanvas.height !== height) {
+    contentCanvas.width = width;
+    contentCanvas.height = height;
+  }
+}
+
+function drawTestGrid(context, width, height) {
+  context.fillStyle = "#202020";
+  context.fillRect(0, 0, width, height);
+  context.strokeStyle = "#ffffff";
+  context.lineWidth = Math.max(2, width / 300);
+  for (let i = 1; i < 10; i++) {
+    context.beginPath(); context.moveTo((width * i) / 10, 0); context.lineTo((width * i) / 10, height); context.stroke();
+    context.beginPath(); context.moveTo(0, (height * i) / 10); context.lineTo(width, (height * i) / 10); context.stroke();
+  }
+  context.strokeStyle = "#4fd1a5";
+  context.lineWidth *= 2;
+  context.beginPath();
+  context.arc(width / 2, height / 2, Math.min(width, height) * 0.3, 0, Math.PI * 2);
+  context.stroke();
+  context.fillStyle = "#f2b45a";
+  context.font = `bold ${Math.round(height / 12)}px sans-serif`;
+  context.textAlign = "center";
+  context.fillText("TOP", width / 2, height / 8);
+}
+
+function drawWebcamCover(context, width, height) {
+  if (webcamVideo.readyState < 2) {
+    drawTestGrid(context, width, height);
+    return;
+  }
+  // Fill the picture with the camera image, cropping the sides (like the installation's idle view).
+  const scale = Math.max(width / webcamVideo.videoWidth, height / webcamVideo.videoHeight);
+  context.save();
+  context.translate(width / 2, height / 2);
+  context.scale(layout.projection.mirror ? -scale : scale, scale);
+  context.drawImage(webcamVideo, -webcamVideo.videoWidth / 2, -webcamVideo.videoHeight / 2);
+  context.restore();
+}
+
+function drawProjectedPicture() {
+  resizeContentCanvas();
+  const degrees = Number(layout.projector.softwareTurn);
+  const sideways = degrees === 90 || degrees === 270;
+  const uprightWidth = sideways ? contentCanvas.height : contentCanvas.width;
+  const uprightHeight = sideways ? contentCanvas.width : contentCanvas.height;
+
+  const context = contentContext;
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.fillStyle = "#000";
+  context.fillRect(0, 0, contentCanvas.width, contentCanvas.height);
+  context.translate(contentCanvas.width / 2, contentCanvas.height / 2);
+  context.rotate(degrees * DEGREES);
+  context.translate(-uprightWidth / 2, -uprightHeight / 2);
+
+  const content = layout.projection.content;
+  if (content === "camera") drawWebcamCover(context, uprightWidth, uprightHeight);
+  else if (content === "grid") drawTestGrid(context, uprightWidth, uprightHeight);
+  else { context.fillStyle = "#fff"; context.fillRect(0, 0, uprightWidth, uprightHeight); }
+
+  if (layout.projection.useMask && maskImage) {
+    context.globalCompositeOperation = "destination-in";
+    context.drawImage(maskImage, 0, 0, uprightWidth, uprightHeight);
+    context.globalCompositeOperation = "source-over";
+  }
+  contentTexture.needsUpdate = true;
+}
+
+// ===== Rendering =====
+
+const projectorViewMatrix = new THREE.Matrix4();
+
+function updateProjectorUniforms() {
+  projectorCamera.updateMatrixWorld();
+  projectorViewMatrix.copy(projectorCamera.matrixWorld).invert();
+  lightingUniforms.projectorViewProjection.value.multiplyMatrices(projectorCamera.projectionMatrix, projectorViewMatrix);
+  lightingUniforms.projectorPosition.value.setFromMatrixPosition(projectorCamera.matrixWorld);
+  lightingUniforms.ringLightPosition.value.setFromMatrixPosition(webcamGroup.matrixWorld);
+}
+
+/** Records the distance to the nearest solid surface in every direction the projector shines. */
+function renderProjectorDepth() {
+  const savedLayers = projectorCamera.layers.mask;
+  projectorCamera.layers.set(LAYER_SOLID);
+  scene.overrideMaterial = depthOnlyMaterial;
+  renderer.setRenderTarget(depthTarget);
+  renderer.clear();
+  renderer.render(scene, projectorCamera);
+  renderer.setRenderTarget(null);
+  scene.overrideMaterial = null;
+  projectorCamera.layers.mask = savedLayers;
+}
+
+function insetRectangles() {
+  const width = viewport.clientWidth, height = viewport.clientHeight;
+  const insetWidth = Math.round(Math.min(width * 0.28, 340));
+  const webcamHeight = Math.round(insetWidth * 9 / 16);
+  const projectorHeight = Math.round(insetWidth / aspectRatio());
+  return {
+    projector: { x: 10, y: 10, width: insetWidth, height: projectorHeight },
+    webcam: { x: 10, y: 20 + projectorHeight, width: insetWidth, height: webcamHeight },
+  };
+}
+
+function renderInset(rectangle, camera, labelElement) {
+  renderer.setViewport(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+  renderer.setScissor(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+  renderer.setScissorTest(true);
+  renderer.setClearColor(0x000000);
+  renderer.clear();
+  renderer.render(scene, camera);
+  labelElement.style.left = `${rectangle.x + 4}px`;
+  labelElement.style.bottom = `${rectangle.y + rectangle.height - 20}px`;
+}
+
+function renderFrame() {
+  orbitControls.update();
+  drawProjectedPicture();
+  updateProjectorUniforms();
+  renderProjectorDepth();
+
+  const width = viewport.clientWidth, height = viewport.clientHeight;
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, width, height);
+  renderer.setClearColor(scene.background);
+  renderer.render(scene, mainCamera);
+
+  // Small views from the webcam and the projector. The move/rotate handles are hidden there.
+  transformControls.visible = false;
+  const insets = insetRectangles();
+  renderInset(insets.projector, projectorCamera, document.getElementById("projectorInsetLabel"));
+  renderInset(insets.webcam, webcamCamera, document.getElementById("webcamInsetLabel"));
+  renderer.setScissorTest(false);
+  transformControls.visible = Boolean(transformControls.object);
+
+  requestAnimationFrame(renderFrame);
+}
+
+function resizeRenderer() {
+  const width = viewport.clientWidth, height = viewport.clientHeight;
+  renderer.setSize(width, height, false);
+  mainCamera.aspect = width / height;
+  mainCamera.updateProjectionMatrix();
+}
+
+// ===== Selecting and moving objects =====
+
+const transformControls = new TransformControls(mainCamera, renderer.domElement);
+transformControls.setSpace("local");
+transformControls.setSize(0.8);
+scene.add(transformControls);
+transformControls.addEventListener("dragging-changed", event => { orbitControls.enabled = !event.value; });
+transformControls.addEventListener("objectChange", readBackDraggedObject);
+
+const GROUPS = { sculpture: sculptureGroup, projector: projectorGroup, webcam: webcamGroup, visitor: visitorGroup };
+const OBJECT_NAMES = { sculpture: "Sculpture", projector: "Projector", webcam: "Webcam + ring light", visitor: "Visitor" };
+let selectedKey = "projector";
+
+function selectObject(key) {
+  selectedKey = key;
+  transformControls.attach(GROUPS[key]);
+  configureTransformAxes();
+  document.querySelectorAll("#selectButtons button").forEach(button => button.classList.toggle("selected", button.dataset.key === key));
+  buildSelectedFields();
+}
+
+/** The visitor only moves along the floor and turns around; others move freely. */
+function configureTransformAxes() {
+  const isVisitor = selectedKey === "visitor";
+  const rotating = transformControls.getMode() === "rotate";
+  transformControls.showX = !(isVisitor && rotating);
+  transformControls.showY = !isVisitor || rotating;
+  transformControls.showZ = !(isVisitor && rotating);
+}
+
+/** After a drag, copies the object's new position and angles back into the layout. */
+function readBackDraggedObject() {
+  const group = GROUPS[selectedKey];
+  const settings = layout[selectedKey];
+  settings.x = group.position.x;
+  settings.z = group.position.z;
+  if (selectedKey === "visitor") {
+    group.position.y = 0;
+    settings.yaw = group.rotation.y / DEGREES;
+  } else {
+    settings.y = group.position.y;
+    settings.pitch = group.rotation.x / DEGREES;
+    settings.yaw = group.rotation.y / DEGREES;
+    settings.roll = group.rotation.z / DEGREES;
+  }
+  layoutChanged();
+  refreshFieldValues();
+}
+
+function setTransformMode(mode) {
+  transformControls.setMode(mode);
+  document.getElementById("moveModeButton").classList.toggle("selected", mode === "translate");
+  document.getElementById("rotateModeButton").classList.toggle("selected", mode === "rotate");
+  configureTransformAxes();
+}
+
+/** Click (without dragging) on an object to select it. */
+function setUpClickToSelect() {
+  const raycaster = new THREE.Raycaster();
+  [LAYER_SOLID, LAYER_SCULPTURE].forEach(layer => raycaster.layers.enable(layer));
+  let pointerDownAt = null;
+  renderer.domElement.addEventListener("pointerdown", event => { pointerDownAt = [event.clientX, event.clientY]; });
+  renderer.domElement.addEventListener("pointerup", event => {
+    if (!pointerDownAt || Math.hypot(event.clientX - pointerDownAt[0], event.clientY - pointerDownAt[1]) > 4) return;
+    const rect = renderer.domElement.getBoundingClientRect();
+    const pointer = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    raycaster.setFromCamera(pointer, mainCamera);
+    for (const hit of raycaster.intersectObjects(Object.values(GROUPS), true)) {
+      let object = hit.object;
+      while (object && !object.userData.layoutKey) object = object.parent;
+      if (object) { selectObject(object.userData.layoutKey); return; }
+    }
+  });
+}
+
+// ===== Panel: fields for the selected object =====
+// Each field: key in the layout section, label, kind (length / angle / number / select / checkbox).
+
+const OBJECT_FIELDS = {
+  sculpture: [
+    { key: "x", label: "Left / right", kind: "length" },
+    { key: "y", label: "Height of centre", kind: "length" },
+    { key: "z", label: "Front / back", kind: "length" },
+    { key: "yaw", label: "Turn", kind: "angle" },
+    { key: "pitch", label: "Tilt forward", kind: "angle" },
+    { key: "roll", label: "Lean sideways", kind: "angle" },
+  ],
+  projector: [
+    { key: "x", label: "Left / right", kind: "length" },
+    { key: "y", label: "Lens height", kind: "length" },
+    { key: "z", label: "Front / back", kind: "length" },
+    { key: "yaw", label: "Turn", kind: "angle" },
+    { key: "pitch", label: "Tilt up", kind: "angle" },
+    { key: "roll", label: "Roll (90 = on its side)", kind: "angle" },
+    { key: "throwRatio", label: "Throw ratio", kind: "range", min: 0.3, max: 4, step: 0.01,
+      help: "Distance ÷ picture width, from the projector's spec sheet. A zoom lens has a range (e.g. 1.4–2.2)." },
+    { key: "lensShift", label: "Lens shift", kind: "range", min: -1, max: 1, step: 0.01,
+      help: "Moves the picture by this many picture heights without tilting the projector." },
+    { key: "aspect", label: "Picture shape", kind: "select", options: [["16:9", "16:9"], ["16:10", "16:10"], ["4:3", "4:3"]] },
+    { key: "softwareTurn", label: "Turn output", kind: "select",
+      options: [["0", "0°"], ["90", "90° clockwise"], ["180", "180°"], ["270", "90° anticlockwise"]],
+      help: "Same as 'Turn output' in index.html's settings. Use the test grid: TOP should read upright on the sculpture." },
+    { key: "brightness", label: "Brightness", kind: "range", min: 0, max: 3, step: 0.05 },
+    { key: "showStand", label: "Show stand", kind: "checkbox" },
+  ],
+  webcam: [
+    { key: "x", label: "Left / right", kind: "length" },
+    { key: "y", label: "Lens height", kind: "length" },
+    { key: "z", label: "Front / back", kind: "length" },
+    { key: "yaw", label: "Turn", kind: "angle" },
+    { key: "pitch", label: "Tilt up", kind: "angle" },
+    { key: "roll", label: "Roll", kind: "angle" },
+    { key: "fieldOfView", label: "Field of view (°)", kind: "range", min: 30, max: 120, step: 1,
+      help: "Horizontal, from the webcam's spec (Logitech C920 ≈ 70°, Brio ≈ 65–90°)." },
+    { key: "ringDiameter", label: "Ring light size", kind: "length" },
+    { key: "ringBrightness", label: "Ring brightness", kind: "range", min: 0, max: 2, step: 0.05 },
+  ],
+  visitor: [
+    { key: "x", label: "Left / right", kind: "length" },
+    { key: "z", label: "Front / back", kind: "length" },
+    { key: "height", label: "Height", kind: "length" },
+    { key: "yaw", label: "Facing", kind: "angle" },
+  ],
+};
+
+const PROJECTION_FIELDS = [
+  { key: "content", label: "Picture", kind: "select",
+    options: [["camera", "Live webcam"], ["grid", "Test grid (check TOP)"], ["white", "Plain white"]] },
+  { key: "useMask", label: "Use mask", kind: "checkbox" },
+  { key: "mirror", label: "Mirror webcam", kind: "checkbox" },
+];
+
+const ROOM_FIELDS = [
+  { key: "width", label: "Room width", kind: "length" },
+  { key: "depth", label: "Room depth", kind: "length" },
+  { key: "height", label: "Wall height", kind: "length" },
+  { key: "centreZ", label: "Room centre (front/back)", kind: "length" },
+  { key: "showWalls", label: "Show walls", kind: "checkbox" },
+  { key: "roomLight", label: "Room light", kind: "range", min: 0, max: 1.5, step: 0.05 },
+];
+
+function lengthUnit() { return layout.units === "ft" ? FEET : 1; }
+
+/** Builds one row of the panel and keeps it in step with layout[section][field.key]. */
+function buildField(section, field, container) {
+  const row = document.createElement("div");
+  row.className = "field";
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = field.label;
+  row.appendChild(name);
+  const values = layout[section];
+  let input;
+
+  if (field.kind === "checkbox") {
+    input = document.createElement("input");
+    input.type = "checkbox";
+    input.addEventListener("change", () => { values[field.key] = input.checked; layoutChanged(); });
+    input.refresh = () => { input.checked = values[field.key]; };
+    row.insertBefore(input, name);
+  } else if (field.kind === "select") {
+    input = document.createElement("select");
+    for (const [value, text] of field.options) input.add(new Option(text, value));
+    input.addEventListener("change", () => { values[field.key] = input.value; layoutChanged(); });
+    input.refresh = () => { input.value = values[field.key]; };
+    row.appendChild(input);
+  } else if (field.kind === "range") {
+    input = document.createElement("input");
+    Object.assign(input, { type: "range", min: field.min, max: field.max, step: field.step });
+    const valueText = document.createElement("span");
+    valueText.className = "value";
+    input.addEventListener("input", () => { values[field.key] = Number(input.value); valueText.textContent = input.value; layoutChanged(); });
+    input.refresh = () => { input.value = values[field.key]; valueText.textContent = Number(values[field.key]).toFixed(2); };
+    row.append(input, valueText);
+  } else {
+    // Lengths are stored in metres and shown in feet or metres; angles in degrees.
+    input = document.createElement("input");
+    input.type = "number";
+    const isLength = field.kind === "length";
+    input.step = isLength ? (layout.units === "ft" ? 0.1 : 0.05) : 1;
+    input.addEventListener("input", () => {
+      if (input.value === "" || isNaN(Number(input.value))) return;
+      values[field.key] = isLength ? Number(input.value) * lengthUnit() : Number(input.value);
+      layoutChanged();
+    });
+    input.refresh = () => {
+      const value = isLength ? values[field.key] / lengthUnit() : values[field.key];
+      if (document.activeElement !== input) input.value = Number(value.toFixed(isLength ? 2 : 1));
+    };
+    const unit = document.createElement("span");
+    unit.className = "unit";
+    unit.textContent = isLength ? layout.units : "°";
+    row.append(input, unit);
+  }
+  input.classList.add("layout-field");
+  input.refresh();
+  container.appendChild(row);
+  if (field.help) {
+    const help = document.createElement("p");
+    help.className = "help";
+    help.textContent = field.help;
+    container.appendChild(help);
+  }
+}
+
+function buildSelectedFields() {
+  document.getElementById("selectedTitle").textContent = OBJECT_NAMES[selectedKey];
+  const container = document.getElementById("selectedFields");
+  container.innerHTML = "";
+  OBJECT_FIELDS[selectedKey].forEach(field => buildField(selectedKey, field, container));
+  buildSelectedActions();
+}
+
+function buildAllPanels() {
+  buildSelectedFields();
+  const projection = document.getElementById("projectionFields");
+  projection.innerHTML = "";
+  PROJECTION_FIELDS.forEach(field => buildField("projection", field, projection));
+  const room = document.getElementById("roomFields");
+  room.innerHTML = "";
+  buildUnitsField(room);
+  ROOM_FIELDS.forEach(field => buildField("room", field, room));
+}
+
+function buildUnitsField(container) {
+  buildField("__root", { key: "units", label: "Units", kind: "select", options: [["ft", "feet"], ["m", "metres"]] }, container);
+  const select = container.lastElementChild.querySelector("select");
+  select.addEventListener("change", () => buildAllPanels());
+}
+
+function refreshFieldValues() {
+  document.querySelectorAll(".layout-field").forEach(input => input.refresh());
+}
+
+// The units setting lives at the top level of the layout; give buildField a view of it.
+Object.defineProperty(layout, "__root", { get: () => layout, enumerable: false, configurable: true });
+
+// ===== Panel: actions for the selected object =====
+
+function buildSelectedActions() {
+  const container = document.getElementById("selectedActions");
+  container.innerHTML = "";
+  const addButton = (text, action) => {
+    const button = document.createElement("button");
+    button.textContent = text;
+    button.addEventListener("click", () => { action(); layoutChanged(); refreshFieldValues(); });
+    container.appendChild(button);
+  };
+  if (selectedKey === "projector") {
+    addButton("Aim at sculpture", () => aimAt(layout.projector, sculptureGroup.position));
+    addButton("Fit picture to sculpture", fitPictureToSculpture);
+  }
+  if (selectedKey === "webcam") {
+    addButton("Aim at visitor's face", () => aimAt(layout.webcam, visitorFacePosition()));
+  }
+  if (selectedKey === "sculpture") {
+    addButton("Hang lower (indoor)", () => { layout.sculpture.y = SCULPTURE.halfSize[1] + 0.6; });
+  }
+}
+
+/** Turns an object (yaw and pitch only, keeping roll) so it points at a target. */
+function aimAt(settings, target) {
+  const dx = target.x - settings.x, dy = target.y - settings.y, dz = target.z - settings.z;
+  settings.yaw = Math.atan2(-dx, -dz) / DEGREES;
+  settings.pitch = Math.atan2(dy, Math.hypot(dx, dz)) / DEGREES;
+}
+
+/** Picks the throw ratio at which the picture just covers the sculpture's height. */
+function fitPictureToSculpture() {
+  const distance = projectorGroup.position.distanceTo(sculptureGroup.position);
+  const sculptureHeight = SCULPTURE.halfSize[1] * 2 * 1.04;
+  const onItsSide = Math.abs(Math.sin(layout.projector.roll * DEGREES)) > 0.7;
+  // On its side, the picture's width runs vertically.
+  const verticalPictureSizeAtOneMetre = onItsSide ? 1 : 1 / aspectRatio();
+  layout.projector.throwRatio = Number(((distance * verticalPictureSizeAtOneMetre) / sculptureHeight).toFixed(2));
+}
+
+function visitorFacePosition() {
+  return visitorGroup.localToWorld(new THREE.Vector3(0, 1.63, -0.05));
+}
+
+// ===== Measurements =====
+
+function formatLength(metres) {
+  if (layout.units === "m") return `${metres.toFixed(2)} m`;
+  const totalInches = Math.round(metres / 0.0254);
+  return `${Math.floor(totalInches / 12)}' ${totalInches % 12}"`;
+}
+
+function updateMeasurements() {
+  const projectorPosition = projectorGroup.position, sculpturePosition = sculptureGroup.position;
+  const projectorDistance = projectorPosition.distanceTo(sculpturePosition);
+  const picture = projectorPictureAtOneMetre();
+  const onItsSide = Math.abs(Math.sin(layout.projector.roll * DEGREES)) > 0.7;
+  const pictureWide = picture.width * projectorDistance, pictureTall = picture.height * projectorDistance;
+  const [shownWidth, shownHeight] = onItsSide ? [pictureTall, pictureWide] : [pictureWide, pictureTall];
+  const sculptureBottom = layout.sculpture.y - SCULPTURE.halfSize[1];
+
+  // How big the visitor's face is in a 1080p webcam picture.
+  const face = visitorFacePosition();
+  const webcamDistance = face.distanceTo(webcamGroup.position);
+  const pictureHeightAtFace = 2 * webcamDistance * Math.tan((webcamVerticalFieldOfView() / 2) * DEGREES);
+  const facePixels = Math.round((VISITOR_FACE_HEIGHT / pictureHeightAtFace) * 1080);
+  webcamCamera.updateMatrixWorld();
+  const faceOnScreen = face.clone().project(webcamCamera);
+  const faceInView = faceOnScreen.z < 1 && Math.abs(faceOnScreen.x) < 1 && Math.abs(faceOnScreen.y) < 1;
+
+  const lines = [
+    `Sculpture: ${formatLength(SCULPTURE.halfSize[0] * 2)} wide × ${formatLength(SCULPTURE.halfSize[1] * 2)} tall`,
+    `  bottom ${formatLength(sculptureBottom)} above floor, top ${formatLength(sculptureBottom + SCULPTURE.halfSize[1] * 2)}`,
+    `Projector → sculpture: ${formatLength(projectorDistance)}`,
+    `  picture there: ${formatLength(shownWidth)} wide × ${formatLength(shownHeight)} tall`,
+    `Webcam → visitor's face: ${formatLength(webcamDistance)}`,
+    `  face in 1080p picture: about ${facePixels} px tall`,
+  ];
+  let warnings = "";
+  if (!faceInView) warnings += "\n⚠ The visitor's face is outside the webcam's view.";
+  if (facePixels < 40) warnings += "\n⚠ Face is small for the detector; move the camera closer or narrow its view.";
+  if (shownHeight < SCULPTURE.halfSize[1] * 2) warnings += "\n⚠ The picture is shorter than the sculpture.";
+  const element = document.getElementById("measurements");
+  element.textContent = lines.join("\n");
+  if (warnings) {
+    const warning = document.createElement("span");
+    warning.className = "warning";
+    warning.textContent = warnings;
+    element.appendChild(warning);
+  }
+}
+
+// ===== Mask: load, make from the projector's view, download =====
+
+const maskPreview = document.getElementById("maskPreview");
+const maskStatus = document.getElementById("maskStatus");
+
+function useMask(imageOrCanvas, description) {
+  maskImage = imageOrCanvas;
+  maskPreview.src = imageOrCanvas instanceof HTMLCanvasElement ? imageOrCanvas.toDataURL() : imageOrCanvas.src;
+  maskPreview.style.display = "block";
+  maskStatus.textContent = description;
+}
+
+function loadMaskFromDataUrl(dataUrl, description) {
+  const image = new Image();
+  image.onload = () => useMask(image, description);
+  image.src = dataUrl;
+}
+
+function loadStartingMask() {
+  const saved = localStorage.getItem(MASK_STORAGE_KEY);
+  if (saved) loadMaskFromDataUrl(saved, "Using the mask you made or loaded earlier.");
+  else loadMaskFromDataUrl(SCULPTURE.defaultMaskDataUrl, "Using FaceMask.png (the Scottsdale mask).");
+}
+
+function rememberMask(dataUrl) {
+  try { localStorage.setItem(MASK_STORAGE_KEY, dataUrl); } catch { /* too big to keep; fine for this session */ }
+}
+
+/**
+ * Renders the sculpture alone, in white, from the projector, at full projector resolution,
+ * then turns it upright (undoing "Turn output") so it can be used as index.html's mask.png.
+ */
+function makeMaskFromProjectorView() {
+  const width = 1920, height = Math.round(1920 / aspectRatio());
+  const target = new THREE.WebGLRenderTarget(width, height);
+  const whiteMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+
+  const savedLayers = projectorCamera.layers.mask;
+  projectorCamera.layers.set(LAYER_SCULPTURE);
+  scene.overrideMaterial = whiteMaterial;
+  const savedBackground = scene.background;
+  scene.background = null;
+  renderer.setRenderTarget(target);
+  renderer.setScissorTest(false);
+  renderer.setClearColor(0x000000, 0);
+  renderer.clear();
+  renderer.render(scene, projectorCamera);
+  const pixels = new Uint8Array(width * height * 4);
+  renderer.readRenderTargetPixels(target, 0, 0, width, height, pixels);
+  renderer.setRenderTarget(null);
+  renderer.setClearColor(0x000000, 1);
+  scene.background = savedBackground;
+  scene.overrideMaterial = null;
+  projectorCamera.layers.mask = savedLayers;
+  target.dispose();
+  fillEnclosedHoles(pixels, width, height);
+
+  // WebGL rows run bottom-up; canvas rows run top-down.
+  const projectorCanvas = document.createElement("canvas");
+  projectorCanvas.width = width;
+  projectorCanvas.height = height;
+  const projectorContext = projectorCanvas.getContext("2d");
+  const image = projectorContext.createImageData(width, height);
+  const rowBytes = width * 4;
+  for (let row = 0; row < height; row++) {
+    image.data.set(pixels.subarray((height - 1 - row) * rowBytes, (height - row) * rowBytes), row * rowBytes);
+  }
+  projectorContext.putImageData(image, 0, 0);
+
+  const degrees = Number(layout.projector.softwareTurn);
+  const sideways = degrees === 90 || degrees === 270;
+  const uprightCanvas = document.createElement("canvas");
+  uprightCanvas.width = sideways ? height : width;
+  uprightCanvas.height = sideways ? width : height;
+  const uprightContext = uprightCanvas.getContext("2d");
+  uprightContext.translate(uprightCanvas.width / 2, uprightCanvas.height / 2);
+  uprightContext.rotate(-degrees * DEGREES);
+  uprightContext.drawImage(projectorCanvas, -width / 2, -height / 2);
+
+  const dataUrl = uprightCanvas.toDataURL("image/png");
+  rememberMask(dataUrl);
+  useMask(uprightCanvas, `Made from the projector's view (${uprightCanvas.width}×${uprightCanvas.height}). ` +
+    "Download it and save it as mask.png next to index.html.");
+}
+
+/**
+ * The sculpture is built from 38 separate panels, and thin seams between them show up as
+ * see-through specks in the silhouette. Anything transparent that can't be reached from
+ * the image border is one of those specks, so it is filled in. Real dips in the outline
+ * (around the chin, ears) touch the outside and are left alone.
+ */
+function fillEnclosedHoles(pixels, width, height) {
+  const isClear = index => pixels[index * 4 + 3] < 128;
+  const outside = new Uint8Array(width * height);
+  const stack = [];
+  const visit = index => { if (!outside[index] && isClear(index)) { outside[index] = 1; stack.push(index); } };
+  for (let x = 0; x < width; x++) { visit(x); visit((height - 1) * width + x); }
+  for (let y = 0; y < height; y++) { visit(y * width); visit(y * width + width - 1); }
+  while (stack.length > 0) {
+    const index = stack.pop();
+    const x = index % width;
+    if (x > 0) visit(index - 1);
+    if (x < width - 1) visit(index + 1);
+    if (index >= width) visit(index - width);
+    if (index < width * (height - 1)) visit(index + width);
+  }
+  for (let index = 0; index < width * height; index++) {
+    if (!outside[index]) pixels.fill(255, index * 4, index * 4 + 4);
+  }
+}
+
+function downloadCurrentMask() {
+  if (!maskImage) return;
+  const canvas = document.createElement("canvas");
+  canvas.width = maskImage.naturalWidth || maskImage.width;
+  canvas.height = maskImage.naturalHeight || maskImage.height;
+  canvas.getContext("2d").drawImage(maskImage, 0, 0);
+  canvas.toBlob(blob => downloadBlob(blob, "mask.png"), "image/png");
+}
+
+function downloadBlob(blob, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function setUpMaskButtons() {
+  const fileInput = document.getElementById("maskFileInput");
+  document.getElementById("makeMaskButton").addEventListener("click", makeMaskFromProjectorView);
+  document.getElementById("downloadMaskButton").addEventListener("click", downloadCurrentMask);
+  document.getElementById("uploadMaskButton").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => { rememberMask(reader.result); loadMaskFromDataUrl(reader.result, `Using ${file.name}.`); };
+    reader.readAsDataURL(file);
+  });
+  document.getElementById("defaultMaskButton").addEventListener("click", () => {
+    localStorage.removeItem(MASK_STORAGE_KEY);
+    loadStartingMask();
+  });
+}
+
+// ===== Layout file: save, open, reset =====
+
+function setUpLayoutButtons() {
+  document.getElementById("exportLayoutButton").addEventListener("click", () => {
+    downloadBlob(new Blob([JSON.stringify(layout, null, 2)], { type: "application/json" }), "recognition-layout.json");
+  });
+  const fileInput = document.getElementById("layoutFileInput");
+  document.getElementById("importLayoutButton").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", async () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    try {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(JSON.parse(await file.text())));
+      location.reload();
+    } catch {
+      alert("That file isn't a Recognition layout.");
+    }
+  });
+  document.getElementById("resetLayoutButton").addEventListener("click", () => {
+    if (!confirm("Put everything back to the Scottsdale layout?")) return;
+    localStorage.removeItem(LAYOUT_STORAGE_KEY);
+    location.reload();
+  });
+}
+
+// ===== Webcam =====
+
+async function startWebcam() {
+  const button = document.getElementById("startWebcamButton");
+  try {
+    webcamVideo.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    await webcamVideo.play();
+    button.textContent = "Webcam running";
+    layout.projection.content = "camera";
+    layoutChanged();
+    refreshFieldValues();
+  } catch (error) {
+    button.textContent = `No webcam (${error.name || error.message})`;
+  }
+}
+
+// ===== Camera views =====
+
+function setView(name) {
+  const sculpture = sculptureGroup.position;
+  if (name === "overview") { mainCamera.position.set(10, 6, 12); orbitControls.target.set(0, 2.8, 0.5); }
+  if (name === "top") { mainCamera.position.set(0.01, 24, layout.room.centreZ + 0.01); orbitControls.target.set(0, 0, layout.room.centreZ); }
+  if (name === "side") { mainCamera.position.set(17, 3, layout.room.centreZ); orbitControls.target.set(0, 2.5, layout.room.centreZ); }
+  if (name === "visitor") {
+    // Just in front of the stand-in's face, so we don't see the inside of its head.
+    mainCamera.position.copy(visitorGroup.localToWorld(new THREE.Vector3(0, 1.63, -0.3)));
+    orbitControls.target.copy(sculpture);
+  }
+  document.querySelectorAll("[data-view]").forEach(button => button.classList.toggle("selected", button.dataset.view === name));
+}
+
+// ===== Start-up =====
+
+function buildSelectButtons() {
+  const container = document.getElementById("selectButtons");
+  for (const [key, name] of Object.entries(OBJECT_NAMES)) {
+    const button = document.createElement("button");
+    button.textContent = name;
+    button.dataset.key = key;
+    button.addEventListener("click", () => selectObject(key));
+    container.appendChild(button);
+  }
+}
+
+function handleKeyDown(event) {
+  if (event.target.tagName === "INPUT" && event.target.type === "number") return;
+  if (event.key === "w" || event.key === "W") setTransformMode("translate");
+  if (event.key === "e" || event.key === "E") setTransformMode("rotate");
+}
+
+buildSelectButtons();
+buildAllPanels();
+selectObject(selectedKey);
+setUpClickToSelect();
+setUpMaskButtons();
+setUpLayoutButtons();
+loadStartingMask();
+applyLayout();
+
+document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
+document.getElementById("moveModeButton").addEventListener("click", () => setTransformMode("translate"));
+document.getElementById("rotateModeButton").addEventListener("click", () => setTransformMode("rotate"));
+document.getElementById("startWebcamButton").addEventListener("click", startWebcam);
+document.addEventListener("keydown", handleKeyDown);
+window.addEventListener("resize", resizeRenderer);
+new ResizeObserver(resizeRenderer).observe(viewport);
+
+resizeRenderer();
+requestAnimationFrame(renderFrame);
+</script>
+</body>
+</html>
