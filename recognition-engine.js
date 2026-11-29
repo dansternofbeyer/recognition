@@ -53,8 +53,17 @@
       help: "How long to keep the last face on screen after it disappears (like the tracking threshold)." },
 
     { group: "Framing" },
+    { key: "framingMode", label: "Framing", type: "select", defaultValue: "eyes",
+      options: [["eyes", "Put the eyes on the eye targets"], ["face", "Face size and position sliders"]],
+      help: "Eye targets: the visitor's eyes are zoomed, turned and moved to land exactly on the sculpture's eyes. " +
+            "The targets are set by the 3D layout page (layout.html) for the current layout." },
+    { key: "eyeTargetLeftX", label: "Left eye target X", type: "range", min: 0, max: 1, step: 0.001, defaultValue: 0.289,
+      help: "Where the eyes go, as fractions of the upright picture (0,0 = top left). Set by layout.html." },
+    { key: "eyeTargetLeftY", label: "Left eye target Y", type: "range", min: 0, max: 1, step: 0.001, defaultValue: 0.497 },
+    { key: "eyeTargetRightX", label: "Right eye target X", type: "range", min: 0, max: 1, step: 0.001, defaultValue: 0.727 },
+    { key: "eyeTargetRightY", label: "Right eye target Y", type: "range", min: 0, max: 1, step: 0.001, defaultValue: 0.497 },
     { key: "faceSize", label: "Face size", type: "range", min: 0.1, max: 1.2, step: 0.01, defaultValue: 0.35,
-      help: "Face height as a fraction of the output height (the plugin's Zoom; you used 0.20 there)." },
+      help: "With 'Face size and position' framing: face height as a fraction of the output height (the plugin's Zoom)." },
     { key: "offsetX", label: "Face position X", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0,
       help: "0 is the centre, ±0.5 is the edge." },
     { key: "offsetY", label: "Face position Y", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0 },
@@ -174,6 +183,8 @@
     let detector = null;
     let lockedFace = null;        // the face being shown, or null when nobody is locked
     let lockedFaceLastSeen = 0;   // time (ms) the locked face was last detected
+    let eyeSpacingRatio = null;   // this person's eye spacing ÷ face box height, averaged
+    let zoomLimited = false;      // true when "Maximum zoom" stops the framing from fitting
     let lastFaces = [];
     let lastSearchRegion = null;
     let searchStep = 0;
@@ -182,7 +193,8 @@
 
     // The virtual camera: a centre (camera pixels), a zoom (output pixels per camera pixel),
     // a tilt (radians) and a brightness ("presence") used for fading in and out.
-    const view = { centerX: 0, centerY: 0, zoom: 1, tilt: 0, presence: 0, initialised: false };
+    // The anchor (0–1 fractions of the output) is where the view's centre lands in the picture.
+    const view = { centerX: 0, centerY: 0, anchorX: 0.5, anchorY: 0.5, zoom: 1, tilt: 0, presence: 0, initialised: false };
 
     function videoIsReady() {
       return video.readyState >= 2 && video.videoWidth > 0;
@@ -250,7 +262,8 @@
 
     /**
      * Runs the detector on one part of the current frame. Returns faces in camera pixels:
-     * { centerX, centerY, size, tilt, score }, where tilt is the eye-line angle in radians.
+     * { centerX, centerY, size, tilt, imageLeftEye, imageRightEye, score }, where tilt is the
+     * eye-line angle in radians and the eyes are {x, y} points.
      */
     function detectFaces(region) {
       const shrink = Math.min(1, DETECTION_MAX_WIDTH / region.width);
@@ -269,11 +282,14 @@
         const [rightEye, leftEye] = detection.keypoints;
         const eyeDx = (leftEye.x - rightEye.x) * region.width;
         const eyeDy = (leftEye.y - rightEye.y) * region.height;
+        const toCamera = point => ({ x: region.x + point.x * region.width, y: region.y + point.y * region.height });
         return {
           centerX: region.x + (box.originX + box.width / 2) / shrink,
           centerY: region.y + (box.originY + box.height / 2) / shrink,
           size: box.height / shrink,
           tilt: Math.atan2(eyeDy, eyeDx),
+          imageLeftEye: toCamera(rightEye),    // the eye on the left of the camera picture
+          imageRightEye: toCamera(leftEye),
           score: detection.categories[0].score,
         };
       });
@@ -295,6 +311,7 @@
         if (closest && closestDistance < maximumJump) {
           lockedFace = closest;
           lockedFaceLastSeen = now;
+          measureEyeSpacing(closest);
           return;
         }
         if (now - lockedFaceLastSeen < settings.lostSeconds * 1000) return;  // hold on a little longer
@@ -303,7 +320,19 @@
       if (faces.length > 0) {
         lockedFace = faces.reduce((biggest, face) => (face.size > biggest.size ? face : biggest));
         lockedFaceLastSeen = now;
+        eyeSpacingRatio = null;   // new person: measure afresh
+        measureEyeSpacing(lockedFace);
       }
+    }
+
+    // The detector's eye points wobble by a pixel or two, and the eyes are close together,
+    // so zooming straight from the eye spacing would make the picture pulse. Instead we learn
+    // each person's eye spacing as a share of their (steadier) face box, averaged over many
+    // frames, and zoom from the face box times that share.
+    function measureEyeSpacing(face) {
+      const spacing = Math.hypot(face.imageRightEye.x - face.imageLeftEye.x, face.imageRightEye.y - face.imageLeftEye.y);
+      const ratio = spacing / face.size;
+      eyeSpacingRatio = eyeSpacingRatio === null ? ratio : eyeSpacingRatio * 0.92 + ratio * 0.08;
     }
 
     // ----- Virtual camera -----
@@ -322,20 +351,71 @@
         return {
           centerX: video.videoWidth / 2,
           centerY: video.videoHeight / 2,
+          anchorX: 0.5,
+          anchorY: 0.5,
           zoom: minimumZoom,
           tilt: 0,
           presence: settings.idleMode === "black" ? 0 : 1,
         };
       }
+      if (settings.framingMode === "eyes") return eyeTargetView(outputWidth, outputHeight, minimumZoom);
+
       const wantedZoom = (settings.faceSize * outputHeight) / lockedFace.size;
       const maximumTilt = (settings.maxTilt * Math.PI) / 180;
       return {
         centerX: lockedFace.centerX,
         centerY: lockedFace.centerY,
-        zoom: clamp(wantedZoom, minimumZoom, minimumZoom * settings.scaleMax),
+        anchorX: 0.5 + settings.offsetX,
+        anchorY: 0.5 + settings.offsetY,
+        zoom: limitZoom(wantedZoom, minimumZoom),
         tilt: settings.rotate ? clamp(lockedFace.tilt, -maximumTilt, maximumTilt) : 0,
         presence: 1,
       };
+    }
+
+    /**
+     * Eye-target framing: the zoom, turn and position that carry the visitor's two eyes
+     * onto the two target points. Two points fix all three exactly:
+     *   - zoom  = target spacing ÷ eye spacing
+     *   - turn  = angle of the target line − angle of the eye line
+     *   - the midpoint between the eyes lands on the midpoint between the targets.
+     */
+    function eyeTargetView(outputWidth, outputHeight, minimumZoom) {
+      const mirrorSign = settings.mirror ? -1 : 1;
+      // Mirroring swaps sides: the eye on the camera's right ends up on the picture's left.
+      const [sourceLeft, sourceRight] = mirrorSign < 0
+        ? [lockedFace.imageRightEye, lockedFace.imageLeftEye]
+        : [lockedFace.imageLeftEye, lockedFace.imageRightEye];
+      const targetLeft = { x: settings.eyeTargetLeftX * outputWidth, y: settings.eyeTargetLeftY * outputHeight };
+      const targetRight = { x: settings.eyeTargetRightX * outputWidth, y: settings.eyeTargetRightY * outputHeight };
+
+      const eyeLine = { x: mirrorSign * (sourceRight.x - sourceLeft.x), y: sourceRight.y - sourceLeft.y };
+      const targetLine = { x: targetRight.x - targetLeft.x, y: targetRight.y - targetLeft.y };
+      const eyeSpacing = (eyeSpacingRatio ?? Math.hypot(eyeLine.x, eyeLine.y) / lockedFace.size) * lockedFace.size;
+      const wantedZoom = Math.hypot(targetLine.x, targetLine.y) / Math.max(1, eyeSpacing);
+
+      let turn = Math.atan2(targetLine.y, targetLine.x) - Math.atan2(eyeLine.y, eyeLine.x);
+      turn = Math.atan2(Math.sin(turn), Math.cos(turn));   // keep it between −180° and 180°
+      const maximumTilt = (settings.maxTilt * Math.PI) / 180;
+      // draw() turns by −mirrorSign × tilt, so this tilt produces the turn above.
+      const tilt = settings.rotate ? clamp(-mirrorSign * turn, -maximumTilt, maximumTilt) : 0;
+
+      return {
+        centerX: (lockedFace.imageLeftEye.x + lockedFace.imageRightEye.x) / 2,
+        centerY: (lockedFace.imageLeftEye.y + lockedFace.imageRightEye.y) / 2,
+        anchorX: (settings.eyeTargetLeftX + settings.eyeTargetRightX) / 2,
+        anchorY: (settings.eyeTargetLeftY + settings.eyeTargetRightY) / 2,
+        zoom: limitZoom(wantedZoom, minimumZoom),
+        tilt,
+        presence: 1,
+      };
+    }
+
+    /** Keeps zoom between "just fills the picture" and "Maximum zoom", noting when it hits the top. */
+    function limitZoom(wantedZoom, minimumZoom) {
+      const maximumZoom = minimumZoom * settings.scaleMax;
+      zoomLimited = wantedZoom > maximumZoom;
+      return clamp(wantedZoom, minimumZoom, maximumZoom);
     }
 
     function moveView(target, secondsElapsed) {
@@ -347,6 +427,8 @@
 
       view.centerX += (target.centerX - view.centerX) * positionStep;
       view.centerY += (target.centerY - view.centerY) * positionStep;
+      view.anchorX += (target.anchorX - view.anchorX) * positionStep;
+      view.anchorY += (target.anchorY - view.anchorY) * positionStep;
       // Zoom eases in proportion (2× → 4× feels the same as 1× → 2×).
       view.zoom = Math.exp(Math.log(view.zoom) + (Math.log(target.zoom) - Math.log(view.zoom)) * zoomStep);
       view.tilt += (target.tilt - view.tilt) * tiltStep;
@@ -391,7 +473,7 @@
         if (!videoIsReady() || !view.initialised) return;
         const mirrorSign = settings.mirror ? -1 : 1;
         context.save();
-        context.translate(outputWidth * (0.5 + settings.offsetX), outputHeight * (0.5 + settings.offsetY));
+        context.translate(outputWidth * view.anchorX, outputHeight * view.anchorY);
         // Turning by the eye-line angle levels the eyes. Mirroring flips the angle's direction.
         context.rotate(-mirrorSign * view.tilt);
         context.scale(mirrorSign * view.zoom, view.zoom);
@@ -437,7 +519,8 @@
       describe(outputWidth, outputHeight) {
         if (!videoIsReady()) return "no camera";
         const zoom = view.zoom / coverZoom(outputWidth, outputHeight);
-        return `faces seen: ${lastFaces.length} · ${lockedFace ? "locked on (green)" : "nobody locked"} · zoom ${zoom.toFixed(2)}×`;
+        const limited = lockedFace && zoomLimited ? " (at maximum zoom: face too far away to fill the targets)" : "";
+        return `faces seen: ${lastFaces.length} · ${lockedFace ? "locked on (green)" : "nobody locked"} · zoom ${zoom.toFixed(2)}×${limited}`;
       },
 
       get lockedFace() { return lockedFace; },

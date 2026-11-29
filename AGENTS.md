@@ -39,6 +39,13 @@ webcam, projector or the real mask PNG.
   (localStorage `recognition.settings.v1`), and `createTracker(video, settings)` with
   `loadDetector()`, `update(now, w, h)`, `draw(ctx, w, h)`, `drawPreview(canvas)`, `describe()`.
   It draws the framed face into an upright area; masking and output rotation stay in each page.
+  Framing modes: `face` (faceSize + offsets) and `eyes` (default): a similarity transform from the
+  two BlazeFace eye keypoints onto `eyeTarget{Left,Right}{X,Y}` (fractions of the upright picture).
+  Zoom uses a per-person averaged eye-spacing ÷ face-box ratio times the face box, because the
+  raw eye spacing jitters. The view has an eased `anchorX/Y` (where its centre lands).
+  layout.html computes the targets by projecting `layout.sculpture.eyes` (sculpture-local metres,
+  default (±0.50, −0.04, 0.159) from the CAD eye sockets) through the projector and undoing
+  `softwareTurn`, on every layout change.
 - `methods.html`: playground comparing 5 tracking methods (skin, motion, template, BlazeFace, mesh).
 - `Start Recognition.command`: opens Chrome in kiosk mode with its own profile and
   `--use-fake-ui-for-media-stream` (auto camera permission, needed because Chrome doesn't keep

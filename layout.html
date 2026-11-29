@@ -200,7 +200,10 @@ function defaultLayout() {
   const [sx, sy, sz] = SCULPTURE.originalCentre;
   return {
     units: "ft",
-    sculpture: { x: sx, y: sy, z: sz, yaw: 0, pitch: 0, roll: 0 },
+    // Eye centres on the sculpture, in its own coordinates (found from the CAD model's
+    // eye sockets; "Pick the sculpture's eyes" refines them).
+    sculpture: { x: sx, y: sy, z: sz, yaw: 0, pitch: 0, roll: 0,
+                 eyes: [[-0.50, -0.04, 0.159], [0.50, -0.04, 0.159]] },
     projector: { x: 0.10, y: 2.58, z: 5.73, yaw: 0, pitch: 12.5, roll: 90,
                  throwRatio: 2.2, lensShift: 0, aspect: "16:9", softwareTurn: "90",
                  brightness: 1.2, showStand: true },
@@ -399,6 +402,15 @@ sculptureGroup.add(makeSolid(new THREE.Mesh(buildSculptureGeometry(), createRece
 sculptureGroup.userData.layoutKey = "sculpture";
 scene.add(sculptureGroup);
 
+// Small red markers on the sculpture's eyes: the points the visitor's eyes are steered onto.
+const eyeMarkers = [0, 1].map(() => {
+  const marker = makeHelper(new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 12),
+    new THREE.MeshBasicMaterial({ color: 0xff4b4b, depthTest: false })));
+  marker.renderOrder = 10;
+  sculptureGroup.add(marker);
+  return marker;
+});
+
 // --- Projector: a box with a lens, plus the camera that defines its picture ---
 const projectorGroup = new THREE.Group();
 projectorGroup.userData.layoutKey = "projector";
@@ -590,6 +602,44 @@ function updateRoom() {
   [backWall, leftWall, rightWall].forEach(wall => { wall.visible = showWalls; });
 }
 
+// ===== Eye targets =====
+// Where the sculpture's eyes appear in the projector's upright picture (0–1 fractions,
+// 0,0 = top left). The installation steers the visitor's eyes onto these two points.
+
+function eyeTargetsFromLayout() {
+  projectorCamera.updateMatrixWorld();
+  const viewProjection = new THREE.Matrix4().multiplyMatrices(
+    projectorCamera.projectionMatrix, new THREE.Matrix4().copy(projectorCamera.matrixWorld).invert());
+  const degrees = Number(layout.projector.softwareTurn);
+  const turn = degrees * DEGREES;
+  const sideways = degrees === 90 || degrees === 270;
+  const nativeWidth = aspectRatio(), nativeHeight = 1;
+  const uprightWidth = sideways ? nativeHeight : nativeWidth;
+  const uprightHeight = sideways ? nativeWidth : nativeHeight;
+
+  return layout.sculpture.eyes.map(local => {
+    const onScreen = sculptureGroup.localToWorld(new THREE.Vector3(...local)).applyMatrix4(viewProjection);
+    // Projector picture position from its centre, with y pointing down like a canvas.
+    const x = (onScreen.x * nativeWidth) / 2, y = (-onScreen.y * nativeHeight) / 2;
+    // Undo "Turn output" to get the position in the upright picture.
+    const uprightX = x * Math.cos(turn) + y * Math.sin(turn);
+    const uprightY = -x * Math.sin(turn) + y * Math.cos(turn);
+    return { x: uprightX / uprightWidth + 0.5, y: uprightY / uprightHeight + 0.5 };
+  }).sort((a, b) => a.x - b.x);
+}
+
+/** Saves the eye targets into the show's settings whenever the layout moves them. */
+function updateEyeTargets() {
+  const [left, right] = eyeTargetsFromLayout();
+  const round = value => Math.round(value * 1000) / 1000;
+  const targets = { eyeTargetLeftX: round(left.x), eyeTargetLeftY: round(left.y),
+                    eyeTargetRightX: round(right.x), eyeTargetRightY: round(right.y) };
+  if (Object.entries(targets).some(([key, value]) => trackingSettings[key] !== value)) {
+    Object.assign(trackingSettings, targets);
+    RecognitionEngine.saveSettings(trackingSettings);
+  }
+}
+
 /** Pushes every layout value into the scene. Called after any change. */
 function applyLayout() {
   placeObject(sculptureGroup, layout.sculpture);
@@ -604,11 +654,14 @@ function applyLayout() {
   lightingUniforms.ringLightStrength.value = layout.webcam.ringBrightness;
   lightingUniforms.roomLight.value = layout.room.roomLight;
 
+  layout.sculpture.eyes.forEach((point, i) => eyeMarkers[i].position.set(...point));
+
   scene.updateMatrixWorld(true);
   updateProjectorLens();
   updateWebcamLens();
   updateStands();
   updateRoom();
+  updateEyeTargets();
   updateMeasurements();
 }
 
@@ -652,6 +705,19 @@ function drawTestGrid(context, width, height) {
   context.font = `bold ${Math.round(height / 12)}px sans-serif`;
   context.textAlign = "center";
   context.fillText("TOP", width / 2, height / 8);
+
+  // Eye targets: where the visitor's eyes will be placed. They should sit on the sculpture's eyes.
+  context.strokeStyle = "#ff4b4b";
+  context.lineWidth = Math.max(3, width / 200);
+  const radius = width / 30;
+  for (const [x, y] of [[trackingSettings.eyeTargetLeftX, trackingSettings.eyeTargetLeftY],
+                        [trackingSettings.eyeTargetRightX, trackingSettings.eyeTargetRightY]]) {
+    context.beginPath();
+    context.arc(x * width, y * height, radius, 0, Math.PI * 2);
+    context.moveTo(x * width - radius * 1.6, y * height); context.lineTo(x * width + radius * 1.6, y * height);
+    context.moveTo(x * width, y * height - radius * 1.6); context.lineTo(x * width, y * height + radius * 1.6);
+    context.stroke();
+  }
 }
 
 function drawWebcamCover(context, width, height) {
@@ -842,6 +908,33 @@ function setTransformMode(mode) {
 }
 
 /** Click (without dragging) on an object to select it. */
+let eyesStillToPick = 0;   // 2 → waiting for two clicks on the sculpture's eyes
+const pickedEyes = [];
+
+function startPickingEyes() {
+  eyesStillToPick = 2;
+  pickedEyes.length = 0;
+  selectObject("sculpture");
+  document.getElementById("selectedActions").insertAdjacentHTML("beforeend",
+    '<p class="help" id="pickHint">Click the centre of one eye on the sculpture, then the other.</p>');
+}
+
+/** Records a click on the sculpture as an eye point. Returns true if it was used. */
+function pickEyeAt(hit) {
+  if (eyesStillToPick === 0) return false;
+  let object = hit.object;
+  while (object && object !== sculptureGroup) object = object.parent;
+  if (!object) return false;
+  pickedEyes.push(sculptureGroup.worldToLocal(hit.point.clone()).toArray().map(v => Math.round(v * 1000) / 1000));
+  eyesStillToPick--;
+  if (eyesStillToPick === 0) {
+    layout.sculpture.eyes = pickedEyes.slice(0, 2);
+    layoutChanged();
+    document.getElementById("pickHint")?.remove();
+  }
+  return true;
+}
+
 function setUpClickToSelect() {
   const raycaster = new THREE.Raycaster();
   [LAYER_SOLID, LAYER_SCULPTURE].forEach(layer => raycaster.layers.enable(layer));
@@ -852,7 +945,9 @@ function setUpClickToSelect() {
     const rect = renderer.domElement.getBoundingClientRect();
     const pointer = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     raycaster.setFromCamera(pointer, mainCamera);
-    for (const hit of raycaster.intersectObjects(Object.values(GROUPS), true)) {
+    const hits = raycaster.intersectObjects(Object.values(GROUPS), true);
+    if (hits.length > 0 && pickEyeAt(hits[0])) return;
+    for (const hit of hits) {
       let object = hit.object;
       while (object && !object.userData.layoutKey) object = object.parent;
       if (object) { selectObject(object.userData.layoutKey); return; }
@@ -919,7 +1014,7 @@ const PROJECTION_FIELDS = [
 ];
 
 // Taken from the shared settings list, so labels and limits match index.html exactly.
-const TRACKING_FIELD_KEYS = ["faceSize", "offsetX", "offsetY", "scaleMax", "rotate", "positionResponse",
+const TRACKING_FIELD_KEYS = ["framingMode", "faceSize", "offsetX", "offsetY", "scaleMax", "rotate", "positionResponse",
                              "zoomResponse", "lostSeconds", "idleMode", "mirror"];
 
 function trackingFields() {
@@ -1059,6 +1154,8 @@ function buildSelectedActions() {
   }
   if (selectedKey === "sculpture") {
     addButton("Hang lower (indoor)", () => { layout.sculpture.y = SCULPTURE.halfSize[1] + 0.6; });
+    addButton("Pick the sculpture's eyes", startPickingEyes);
+    addButton("Reset eye points", () => { layout.sculpture.eyes = defaultLayout().sculpture.eyes; });
   }
 }
 
@@ -1121,6 +1218,10 @@ function updateMeasurements() {
   if (!faceInView) warnings += "\n⚠ The visitor's face is outside the webcam's view.";
   if (facePixels < 40) warnings += "\n⚠ Face is small for the detector; move the camera closer or narrow its view.";
   if (shownHeight < SCULPTURE.halfSize[1] * 2) warnings += "\n⚠ The picture is shorter than the sculpture.";
+  const targets = [trackingSettings.eyeTargetLeftX, trackingSettings.eyeTargetLeftY,
+                   trackingSettings.eyeTargetRightX, trackingSettings.eyeTargetRightY];
+  lines.push(`Eye targets in picture: (${targets[0].toFixed(2)}, ${targets[1].toFixed(2)}) (${targets[2].toFixed(2)}, ${targets[3].toFixed(2)})`);
+  if (targets.some(value => value < 0 || value > 1)) warnings += "\n⚠ The sculpture's eyes are outside the projector's picture.";
   const element = document.getElementById("measurements");
   element.textContent = lines.join("\n");
   if (warnings) {

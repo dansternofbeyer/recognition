@@ -49,6 +49,15 @@ A 3D model of the installation for dialling in a new space. Open `layout.html` i
 - **What the projector shows:** the live webcam **face-tracked exactly like the show**
   (press *Start live webcam*), the whole webcam picture, a test grid (TOP should read upright
   on the sculpture), or plain white.
+- **Eye targets.** Red dots mark the sculpture's eyes. The page works out where they fall in
+  the projector's picture and saves those two points as the show's *eye targets*. With
+  *Framing: Put the eyes on the eye targets* (the default), the installation zooms, turns and
+  moves each visitor's picture so their eyes land exactly on the sculpture's eyes, with no
+  face size or position to tune. The targets update whenever you move the projector or
+  sculpture. *Pick the sculpture's eyes* (select the sculpture) lets you click better eye points;
+  the test grid shows the targets as red crosshairs. If the status says "at maximum zoom", the
+  visitor is too far away for their eyes to spread that wide: raise *Maximum zoom* or bring
+  the camera closer.
 - **Face tracking** shows the tracker's camera view and the main framing sliders (face size,
   position, zoom, speeds). They're the same saved settings `index.html` uses, so a face size
   tuned on the virtual sculpture is the one the show runs with. "Turn output" is shared too.
