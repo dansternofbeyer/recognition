@@ -10,6 +10,19 @@ setup with a single web page.
 
 ## Running the show
 
+<p align="center">
+  <a href="https://dansternofbeyer.github.io/recognition/layout.html">
+    <img src="docs/open-layout-button.svg" alt="Open the 3D layout planner" width="420">
+  </a>
+</p>
+
+<p align="center">
+  Runs in the browser (Chrome works best): plan the gallery, try the face tracking with your
+  webcam, then press <b>Start Gallery Mode</b>.<br>
+  The show itself: <a href="https://dansternofbeyer.github.io/recognition/index.html">index.html</a> ·
+  Tracking experiments: <a href="https://dansternofbeyer.github.io/recognition/methods.html">methods.html</a>
+</p>
+
 **For galleries, see [GALLERY-GUIDE.md](GALLERY-GUIDE.md)**: the docents' on/off routine and
 the one-time setup.
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="72" viewBox="0 0 420 72" role="img" aria-label="Open the 3D layout planner">
+  <!-- Button image for the README: links to layout.html on GitHub Pages.
+       Same green as the "Start Gallery Mode" button on the page.
+       Recognition by New American Public Art. CC BY-SA 4.0. -->
+  <rect x="1" y="1" width="418" height="70" rx="14" fill="#4fd1a5" stroke="#2fa57e" stroke-width="2"/>
+  <text x="210" y="45" text-anchor="middle"
+        font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif"
+        font-size="24" font-weight="700" fill="#0b1a14">Open the 3D layout planner  →</text>
+</svg>
