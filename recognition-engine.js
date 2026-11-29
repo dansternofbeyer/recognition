@@ -322,13 +322,26 @@
   // ===== Face detector (MediaPipe) =====
   // One detector is shared by every tracker on the page; it loads the first time it's asked for.
 
+  let visionPromise = null;
   let detectorPromise = null;
+
+  /** The MediaPipe library and its files, loaded once and shared (also by recognition-effects.js). */
+  function loadVision() {
+    if (!visionPromise) {
+      visionPromise = (async () => {
+        const vision = await import(`${MEDIAPIPE_URL}/vision_bundle.mjs`);
+        const fileset = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE_URL}/wasm`);
+        return { vision, fileset };
+      })();
+      visionPromise.catch(() => { visionPromise = null; });
+    }
+    return visionPromise;
+  }
 
   function loadDetector(minimumConfidence) {
     if (!detectorPromise) {
       detectorPromise = (async () => {
-        const vision = await import(`${MEDIAPIPE_URL}/vision_bundle.mjs`);
-        const fileset = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE_URL}/wasm`);
+        const { vision, fileset } = await loadVision();
         return createDetectorWithFallback(vision.FaceDetector, fileset, minimumConfidence);
       })();
       // If it fails (most likely no internet), let the next call try again.
@@ -380,6 +393,7 @@
     let detector = null;
     let lockedFace = null;        // the face being shown, or null when nobody is locked
     let lockedFaceLastSeen = 0;   // time (ms) the locked face was last detected
+    let lockedFaceSince = 0;      // time (ms) the current person was first locked on
     let eyeSpacingRatio = null;   // this person's eye spacing ÷ face box height, averaged
     let zoomLimited = false;      // true when "Maximum zoom" stops the framing from fitting
     let lastFaces = [];
@@ -517,6 +531,7 @@
       if (faces.length > 0) {
         lockedFace = faces.reduce((biggest, face) => (face.size > biggest.size ? face : biggest));
         lockedFaceLastSeen = now;
+        lockedFaceSince = now;
         eyeSpacingRatio = null;   // new person: measure afresh
         measureEyeSpacing(lockedFace);
       }
@@ -666,8 +681,13 @@
         moveView(targetView(outputWidth, outputHeight), secondsElapsed);
       },
 
-      /** Draws the framed, levelled camera picture into an upright output area. */
-      draw(context, outputWidth, outputHeight) {
+      /**
+       * Draws the framed, levelled camera picture into an upright output area.
+       * `patches` (optional) are small pictures laid over the camera image at camera-pixel
+       * positions { canvas, x, y, width, height }, e.g. the warped mouth for a smile.
+       * They go through exactly the same zoom, turn and mirroring as the camera image.
+       */
+      draw(context, outputWidth, outputHeight, patches = []) {
         if (!videoIsReady() || !view.initialised) return;
         const mirrorSign = settings.mirror ? -1 : 1;
         context.save();
@@ -678,6 +698,9 @@
         context.filter =
           `brightness(${settings.brightness * view.presence}) contrast(${settings.contrast}) saturate(${settings.saturation})`;
         context.drawImage(video, -view.centerX, -view.centerY);
+        for (const patch of patches) {
+          context.drawImage(patch.canvas, patch.x - view.centerX, patch.y - view.centerY, patch.width, patch.height);
+        }
         context.filter = "none";
         context.restore();
       },
@@ -744,6 +767,12 @@
       },
 
       get lockedFace() { return lockedFace; },
+
+      /** Seconds the current person has been locked on (0 when nobody is). */
+      get secondsLocked() { return lockedFace ? (performance.now() - lockedFaceSince) / 1000 : 0; },
+
+      /** True while the locked face is actually being seen (not just held after losing it). */
+      get faceVisible() { return Boolean(lockedFace) && performance.now() - lockedFaceLastSeen < 300; },
     };
   }
 
@@ -764,6 +793,7 @@
     loadSettings,
     saveSettings,
     cameraConstraints,
+    loadVision,
     unusedFramingKeys,
     galleryLinkFragment,
     settingsFromGalleryFragment,

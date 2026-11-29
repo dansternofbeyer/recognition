@@ -97,6 +97,12 @@ The side panel is in sections you can open and close (it remembers which); *Hide
   the camera closer. In this mode *Face size* and *Face position X / Y* are greyed out and
   move by themselves to show what the eye framing is doing (your saved values are kept for
   the face-size mode).
+- **Effects (prototype)**: switch on *Wink and smile* and now and then the projected face
+  winks, smiles, or both, made from the visitor's own live face, while the real visitor
+  doesn't. It waits until someone has watched for a few seconds, is holding still and isn't
+  already smiling or blinking. *Lingering face* keeps a departing visitor's face on the
+  sculpture for a few seconds. Use *Wink now / Smile now* and *Hold effects at full strength*
+  with the close-up to tune the strength. For now this lives only in `layout.html`, not the show.
 - **Face tracking** shows the tracker's camera view and the main framing sliders (face size,
   position, zoom, speeds). They're the same saved settings `index.html` uses, so a face size
   tuned on the virtual sculpture is the one the show runs with. "Turn output" is shared too.

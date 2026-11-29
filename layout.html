@@ -74,7 +74,7 @@
   details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
   details.section[open] > summary::before { transform: rotate(90deg); }
   h3 { font-size: 14px; margin: 12px 0 4px; }
-  #trackingPreview { width: 100%; background: #000; border-radius: 6px; }
+  #trackingPreview, #effectsCloseUp { width: 100%; background: #000; border-radius: 6px; }
   body.panel-hidden #panel { display: none; }
   .field { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
   .field .name { flex: 0 0 128px; }
@@ -105,6 +105,8 @@
 </script>
 <!-- Face tracking shared with index.html, so the 3D view tracks exactly like the show. -->
 <script src="recognition-engine.js"></script>
+<!-- Wink, smile and lingering-face effects (prototype, this page only for now). -->
+<script src="recognition-effects.js"></script>
 <!-- The sculpture mesh and default mask, as a script so it loads from file:// too. -->
 <script src="sculpture-model.js"></script>
 </head>
@@ -155,6 +157,23 @@
     <canvas id="trackingPreview" width="332" height="187"></canvas>
     <div id="trackingStatus" class="help"></div>
     <div id="trackingFields"></div>
+  </details>
+
+  <details class="section" data-section="effects" open>
+    <summary>Effects (prototype)</summary>
+    <p class="help">Spook the visitors: now and then the projected face winks or smiles while they
+      don't, and when they leave, their face lingers. Made from their own live face. Not in the
+      installation page yet.</p>
+    <canvas id="effectsCloseUp" width="640" height="640"></canvas>
+    <p class="help">Close-up of the face as the projector shows it, for judging the effects.</p>
+    <div id="effectsFields"></div>
+    <div class="button-row">
+      <button id="winkNowButton">Wink now</button>
+      <button id="smileNowButton">Smile now</button>
+      <button id="winkSmileNowButton">Wink + smile now</button>
+    </div>
+    <label class="field"><input id="holdEffectsCheckbox" type="checkbox"> Hold effects at full strength (for tuning)</label>
+    <div id="effectsStatus" class="help"></div>
   </details>
 
   <details class="section" data-section="objects" open>
@@ -317,6 +336,13 @@ faceMaskImage.src = SCULPTURE.defaultMaskDataUrl;
 // Face tracking: the installation's own engine and saved settings (see recognition-engine.js).
 const trackingSettings = RecognitionEngine.loadSettings();
 const tracker = RecognitionEngine.createTracker(webcamVideo, trackingSettings);
+
+// Wink, smile and lingering face (recognition-effects.js). The tracked face is drawn into
+// its own upright canvas first, so the lingering face has a clean picture to keep.
+const effects = RecognitionEffects.create(webcamVideo, trackingSettings, tracker);
+const linger = RecognitionEffects.createLinger(trackingSettings);
+const trackedPicture = document.createElement("canvas");
+let effectsMessage = "";
 let trackingStatus = "Start the live webcam to see tracking.";
 
 // ===== Projector "shadow map" =====
@@ -802,14 +828,41 @@ function drawWebcamCover(context, width, height) {
   context.restore();
 }
 
-/** The installation's picture: the locked face, zoomed, centred and levelled. */
+/** The installation's picture: the locked face, zoomed, centred and levelled, plus effects. */
 function drawTrackedFace(context, width, height) {
   if (!tracker.videoReady) {
     drawTestGrid(context, width, height);
     return;
   }
-  tracker.update(performance.now(), width, height);
-  tracker.draw(context, width, height);
+  const now = performance.now();
+  tracker.update(now, width, height);
+  effects.update(now);
+
+  if (trackedPicture.width !== width || trackedPicture.height !== height) {
+    trackedPicture.width = width;
+    trackedPicture.height = height;
+  }
+  const pictureContext = trackedPicture.getContext("2d");
+  pictureContext.fillStyle = "#000";
+  pictureContext.fillRect(0, 0, width, height);
+  tracker.draw(pictureContext, width, height, effects.patches);
+  linger.capture(trackedPicture, tracker.faceVisible, now);
+
+  context.drawImage(trackedPicture, 0, 0);
+  linger.draw(context, width, height, tracker.faceVisible, now);
+  drawEffectsCloseUp(width, height);
+}
+
+/** Shows the middle of the projected face (around the eye targets) in the Effects section. */
+function drawEffectsCloseUp(width, height) {
+  const closeUp = document.getElementById("effectsCloseUp");
+  if (!document.querySelector('[data-section="effects"]').open) return;
+  // A square around the eyes and mouth: from just above the eyes to below the chin.
+  const cropSize = width * 0.75;
+  const eyesY = height * (trackingSettings.eyeTargetLeftY + trackingSettings.eyeTargetRightY) / 2;
+  const top = Math.max(0, Math.min(height - cropSize, eyesY - cropSize * 0.3));
+  const context = closeUp.getContext("2d");
+  context.drawImage(trackedPicture, (width - cropSize) / 2, top, cropSize, cropSize, 0, 0, closeUp.width, closeUp.height);
 }
 
 // The outline takes a moment to redraw, so while something is being dragged it is
@@ -1110,6 +1163,20 @@ function trackingFields() {
   });
 }
 
+// The effect settings, described in recognition-effects.js and saved with the show's settings.
+function effectsFields() {
+  return RecognitionEffects.SETTING_DEFINITIONS.map(definition =>
+    ({ ...definition, kind: definition.type, onChange: () => RecognitionEngine.saveSettings(trackingSettings) }));
+}
+
+function setUpEffectButtons() {
+  const play = kind => { effectsMessage = effects.playNow(kind); };
+  document.getElementById("winkNowButton").addEventListener("click", () => play("wink"));
+  document.getElementById("smileNowButton").addEventListener("click", () => play("smile"));
+  document.getElementById("winkSmileNowButton").addEventListener("click", () => play("wink and smile"));
+  document.getElementById("holdEffectsCheckbox").addEventListener("change", event => effects.holdForTuning(event.target.checked));
+}
+
 const ROOM_FIELDS = [
   { key: "width", label: "Room width", kind: "length" },
   { key: "depth", label: "Room depth", kind: "length" },
@@ -1207,6 +1274,7 @@ function buildAllPanels() {
   buildSelectedFields();
   fillPanelSection("projectionFields", layout.projection, PROJECTION_FIELDS);
   fillPanelSection("trackingFields", trackingSettings, trackingFields());
+  fillPanelSection("effectsFields", trackingSettings, effectsFields());
   fillPanelSection("maskFields", trackingSettings, [maskField()]);
   fillPanelSection("roomFields", layout, [UNITS_FIELD]);
   ROOM_FIELDS.forEach(field => buildField(layout.room, field, document.getElementById("roomFields")));
@@ -1469,6 +1537,9 @@ function updateFramingSliders(outputWidth, outputHeight) {
 
 /** Camera preview with detections, and a status line, under "Face tracking". */
 function updateTrackingPanel() {
+  const effectsStatus = linger.lingering ? "Lingering face showing." : effects.describe();
+  document.getElementById("effectsStatus").textContent = effectsMessage || effectsStatus;
+  if (effectsMessage && /^(Playing|Holding)/.test(effectsStatus)) effectsMessage = "";
   const status = document.getElementById("trackingStatus");
   if (tracker.videoReady) {
     tracker.drawPreview(document.getElementById("trackingPreview"));
@@ -1548,6 +1619,7 @@ buildAllPanels();
 selectObject(selectedKey);
 setUpClickToSelect();
 setUpGalleryButtons();
+setUpEffectButtons();
 setUpLayoutButtons();
 document.getElementById("downloadMaskButton").addEventListener("click", downloadCurrentMask);
 applyLayout();

@@ -60,6 +60,20 @@ webcam, projector or the real mask PNG.
   it (all wound one way so overlaps don't cancel, plus a 1 px stroke for hairline gaps), fills
   enclosed holes, undoes `outputRotation`, and caches by key. Default = Scottsdale layout matrix.
   index.html therefore loads sculpture-model.js too.
+- `recognition-effects.js` (PROTOTYPE, loaded only by layout.html): global `RecognitionEffects`.
+  `create(video, settings, tracker)` runs MediaPipe FaceLandmarker (IMAGE mode, on a 320 px
+  crop around the locked face, blendshapes on) and returns `patches` for `tracker.draw()`.
+  Smile = soft round pushes (mouth corners up/out, cheeks, lower lip). Wink = lid curves in the
+  face frame; the band between upper and lower lid is squashed onto the lower lid, skin above
+  follows (fading by the brow), plus a blurred lash line; drawn on a fine 20×44 grid. Patches
+  are full-resolution copies of the camera region, warped by per-triangle affine canvas draws,
+  with movement tapering to zero at the edges (seamless). Scheduler waits for ≥3 s lock,
+  movement < 0.4 face-sizes/s, smile < 0.35, blink < 0.5. `createLinger(settings)` keeps a
+  snapshot of the upright tracked picture and shows it for `lingerSeconds` (+1.5 s fade) after
+  the face disappears; only for faces visible ≥1 s. Settings live in the shared settings
+  object (`RecognitionEffects.addDefaults`). Engine hooks it relies on: `loadVision()`,
+  `tracker.secondsLocked`, `tracker.faceVisible`, `tracker.draw(..., patches)`.
+  Not yet verified for speed on real hardware (the Claude browser pane throttles when hidden).
 - `methods.html`: playground comparing 5 tracking methods (skin, motion, template, BlazeFace, mesh).
 - `Start Recognition.command`: opens Chrome in kiosk mode with its own profile and
   `--use-fake-ui-for-media-stream` (auto camera permission, needed because Chrome doesn't keep
