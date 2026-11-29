@@ -63,7 +63,19 @@
   /* ===== Panel contents ===== */
   h1 { font-size: 17px; margin: 0 0 2px; }
   .subtitle { color: var(--muted); margin: 0 0 6px; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent); margin: 18px 0 6px; }
+  /* Collapsible panel sections: click the heading to open or close. */
+  details.section { border-top: 1px solid var(--panel-border); padding: 4px 0 8px; }
+  details.section > summary {
+    cursor: pointer; list-style: none; user-select: none;
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent);
+    padding: 8px 0 6px;
+  }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
+  details.section[open] > summary::before { transform: rotate(90deg); }
+  h3 { font-size: 14px; margin: 12px 0 4px; }
+  #trackingPreview { width: 100%; background: #000; border-radius: 6px; }
+  body.panel-hidden #panel { display: none; }
   .field { display: flex; align-items: center; gap: 8px; margin: 5px 0; }
   .field .name { flex: 0 0 128px; }
   .field input[type=number] { width: 80px; }
@@ -105,72 +117,88 @@
     <span class="spacer"></span>
     <button id="moveModeButton" class="selected" title="W">Move</button>
     <button id="rotateModeButton" title="E">Rotate</button>
+    <button id="panelToggleButton" title="P">Hide panel</button>
   </div>
   <div id="webcamInsetLabel" class="inset-label">Webcam view</div>
   <div id="projectorInsetLabel" class="inset-label">Projector view</div>
-  <div id="hint">Click an object to select it · drag the arrows to move · W move · E rotate<br>
+  <div id="hint">Click an object to select it · drag the arrows to move · W move · E rotate · P panel<br>
     Drag empty space to orbit · right-drag to pan · scroll to zoom</div>
 </div>
 
 <aside id="panel">
   <h1>Recognition — 3D layout</h1>
   <p class="subtitle">Plan the gallery: sculpture, projector, webcam and ring light.
-    Everything you change is saved in this browser.</p>
+    Everything you change is saved in this browser. Click a heading to open or close it.</p>
 
-  <h2>Gallery Mode</h2>
-  <p class="help">When the layout looks right, start the show with these settings. The Gallery Mode
-    link carries every setting, so it works on any computer: bookmark it, or save it as
-    gallery-link.txt next to "Start Recognition.command" on the gallery computer.</p>
-  <div class="button-row">
-    <button id="startGalleryButton" class="selected">Start Gallery Mode</button>
-    <button id="copyGalleryLinkButton">Copy link</button>
-    <button id="saveGalleryLinkButton">Save gallery-link.txt</button>
-  </div>
-  <p class="help" id="galleryStatus"></p>
+  <details class="section" data-section="gallery-mode" open>
+    <summary>Gallery Mode</summary>
+    <p class="help">When the layout looks right, start the show with these settings. The Gallery Mode
+      link carries every setting, so it works on any computer: bookmark it, or save it as
+      gallery-link.txt next to "Start Recognition.command" on the gallery computer.</p>
+    <div class="button-row">
+      <button id="startGalleryButton" class="selected">Start Gallery Mode</button>
+      <button id="copyGalleryLinkButton">Copy link</button>
+      <button id="saveGalleryLinkButton">Save gallery-link.txt</button>
+    </div>
+    <p class="help" id="galleryStatus"></p>
+  </details>
 
-  <h2>Select</h2>
-  <div class="button-row" id="selectButtons"></div>
+  <details class="section" data-section="face-tracking" open>
+    <summary>Face tracking</summary>
+    <div class="button-row">
+      <button id="startWebcamButton" class="selected">Start live webcam</button>
+    </div>
+    <p class="help">The same tracking as the installation. These sliders are shared with
+      index.html's settings, so what you tune here is what the show uses.</p>
+    <canvas id="trackingPreview" width="332" height="187"></canvas>
+    <div id="trackingStatus" class="help"></div>
+    <div id="trackingFields"></div>
+  </details>
 
-  <h2 id="selectedTitle">Selected</h2>
-  <div id="selectedFields"></div>
-  <div class="button-row" id="selectedActions"></div>
+  <details class="section" data-section="objects" open>
+    <summary>Objects</summary>
+    <div class="button-row" id="selectButtons"></div>
+    <h3 id="selectedTitle">Selected</h3>
+    <div id="selectedFields"></div>
+    <div class="button-row" id="selectedActions"></div>
+  </details>
 
-  <h2>Measurements</h2>
-  <div id="measurements"></div>
+  <details class="section" data-section="measurements" open>
+    <summary>Measurements</summary>
+    <div id="measurements"></div>
+  </details>
 
-  <h2>What the projector shows</h2>
-  <div id="projectionFields"></div>
-  <div class="button-row">
-    <button id="startWebcamButton">Start live webcam</button>
-  </div>
+  <details class="section" data-section="projection">
+    <summary>What the projector shows</summary>
+    <div id="projectionFields"></div>
+  </details>
 
-  <h2>Face tracking</h2>
-  <p class="help">The same tracking as the installation. These sliders are shared with
-    index.html's settings, so what you tune here is what the show uses.</p>
-  <canvas id="trackingPreview" width="332" height="187" style="width:100%;background:#000;border-radius:6px"></canvas>
-  <div id="trackingStatus" class="help"></div>
-  <div id="trackingFields"></div>
+  <details class="section" data-section="mask">
+    <summary>Mask</summary>
+    <p class="help">The mask decides where light leaves the projector. "Sculpture outline" draws the
+      sculpture's silhouette exactly as the projector sees it in this layout, and follows it as you
+      move things. This is the show's own Mask setting.</p>
+    <div id="maskFields"></div>
+    <div class="button-row">
+      <button id="downloadMaskButton">Download mask.png</button>
+    </div>
+    <p class="help">mask.png is only needed as a backup (for example for the old OBS setup).</p>
+  </details>
 
-  <h2>Mask</h2>
-  <p class="help">The mask decides where light leaves the projector. "Sculpture outline" draws the
-    sculpture's silhouette exactly as the projector sees it in this layout, and follows it as you
-    move things. This is the show's own Mask setting.</p>
-  <div id="maskFields"></div>
-  <div class="button-row">
-    <button id="downloadMaskButton">Download mask.png</button>
-  </div>
-  <p class="help">mask.png is only needed as a backup (for example for the old OBS setup).</p>
+  <details class="section" data-section="room">
+    <summary>Gallery room</summary>
+    <div id="roomFields"></div>
+  </details>
 
-  <h2>Gallery</h2>
-  <div id="roomFields"></div>
-
-  <h2>Layout file</h2>
-  <div class="button-row">
-    <button id="exportLayoutButton">Save layout file…</button>
-    <input id="layoutFileInput" type="file" accept="application/json,.json" hidden>
-    <button id="importLayoutButton">Open layout file…</button>
-    <button id="resetLayoutButton">Reset to Scottsdale layout</button>
-  </div>
+  <details class="section" data-section="layout-file">
+    <summary>Layout file</summary>
+    <div class="button-row">
+      <button id="exportLayoutButton">Save layout file…</button>
+      <input id="layoutFileInput" type="file" accept="application/json,.json" hidden>
+      <button id="importLayoutButton">Open layout file…</button>
+      <button id="resetLayoutButton">Reset to Scottsdale layout</button>
+    </div>
+  </details>
 
   <p class="footer-note">
     Recognition by New American Public Art. 3D rendering with three.js (MIT license).<br>
@@ -1441,6 +1469,30 @@ function setView(name) {
   document.querySelectorAll("[data-view]").forEach(button => button.classList.toggle("selected", button.dataset.view === name));
 }
 
+// ===== Panel sections and visibility =====
+
+const PANEL_SECTIONS_STORAGE_KEY = "recognition.layoutPanelSections.v1";
+
+/** Restores which panel sections were open, and remembers whenever one is opened or closed. */
+function setUpCollapsibleSections() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(PANEL_SECTIONS_STORAGE_KEY) || "{}"); } catch { /* use defaults */ }
+  document.querySelectorAll("details.section").forEach(section => {
+    const name = section.dataset.section;
+    if (name in saved) section.open = saved[name];
+    section.addEventListener("toggle", () => {
+      saved[name] = section.open;
+      localStorage.setItem(PANEL_SECTIONS_STORAGE_KEY, JSON.stringify(saved));
+    });
+  });
+}
+
+/** Hides the side panel to give the 3D view the whole window, or brings it back. */
+function togglePanel() {
+  const hidden = document.body.classList.toggle("panel-hidden");
+  document.getElementById("panelToggleButton").textContent = hidden ? "Show panel" : "Hide panel";
+}
+
 // ===== Start-up =====
 
 function buildSelectButtons() {
@@ -1458,8 +1510,10 @@ function handleKeyDown(event) {
   if (event.target.tagName === "INPUT" && event.target.type === "number") return;
   if (event.key === "w" || event.key === "W") setTransformMode("translate");
   if (event.key === "e" || event.key === "E") setTransformMode("rotate");
+  if (event.key === "p" || event.key === "P") togglePanel();
 }
 
+setUpCollapsibleSections();
 buildSelectButtons();
 buildAllPanels();
 selectObject(selectedKey);
@@ -1473,6 +1527,7 @@ document.querySelectorAll("[data-view]").forEach(button => button.addEventListen
 document.getElementById("moveModeButton").addEventListener("click", () => setTransformMode("translate"));
 document.getElementById("rotateModeButton").addEventListener("click", () => setTransformMode("rotate"));
 document.getElementById("startWebcamButton").addEventListener("click", startWebcam);
+document.getElementById("panelToggleButton").addEventListener("click", togglePanel);
 document.addEventListener("keydown", handleKeyDown);
 window.addEventListener("resize", resizeRenderer);
 new ResizeObserver(resizeRenderer).observe(viewport);

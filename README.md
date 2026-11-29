@@ -59,6 +59,8 @@ Keys: **S** settings · **F** full screen.
 ## Planning a gallery: `layout.html`
 
 A 3D model of the installation for dialling in a new space. Open `layout.html` in Chrome.
+The side panel is in sections you can open and close (it remembers which); *Hide panel*
+(or P) gives the 3D view the whole window.
 
 - The **sculpture** is the real CAD model (`Tech & 3D Models/Recognition_YBF v3.step`).
   The **projector**, **webcam + ring light** and a stand-in **visitor** start where they

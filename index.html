@@ -77,10 +77,16 @@
   #settingsPanel.open { display: block; }
   #settingsPanel h1 { font-size: 17px; margin: 0 0 2px; }
   #settingsPanel .subtitle { color: #8a949e; margin: 0 0 10px; }
-  #settingsPanel h2 {
-    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
-    color: #4fd1a5; margin: 18px 0 6px;
+  /* Collapsible sections: click the heading to open or close. */
+  details.section { border-top: 1px solid #2a323c; padding: 4px 0 8px; }
+  details.section > summary {
+    cursor: pointer; list-style: none; user-select: none;
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #4fd1a5;
+    padding: 8px 0 6px;
   }
+  details.section > summary::-webkit-details-marker { display: none; }
+  details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
+  details.section[open] > summary::before { transform: rotate(90deg); }
   .setting-row { margin: 8px 0; }
   .setting-row label { display: flex; align-items: center; gap: 8px; }
   .setting-row .setting-name { flex: 0 0 150px; }
@@ -108,28 +114,36 @@
 
 <aside id="settingsPanel">
   <h1>Recognition — settings</h1>
-  <p class="subtitle">S: show/hide · F: full screen · D: camera preview. Changes save automatically.</p>
+  <p class="subtitle">S: show/hide · F: full screen · D: camera preview. Changes save automatically.
+    Click a heading to open or close it.</p>
 
-  <h2>Camera preview</h2>
-  <canvas id="previewCanvas" width="320" height="180"></canvas>
-  <div id="previewInfo"></div>
+  <details class="section" data-section="Camera preview" open>
+    <summary>Camera preview</summary>
+    <canvas id="previewCanvas" width="320" height="180"></canvas>
+    <div id="previewInfo"></div>
+  </details>
 
+  <!-- One collapsible section per settings group, built from SETTING_DEFINITIONS. -->
   <div id="settingsControls"></div>
 
-  <h2>Mask image</h2>
-  <p class="setting-help">With "Mask" set to "PNG file", the page uses <code>mask.png</code> from this folder,
-    unless you upload one here. Opaque parts of the PNG show the face; transparent parts stay black.</p>
-  <div class="button-row">
-    <input id="maskFileInput" type="file" accept="image/png" hidden>
-    <button id="maskUploadButton">Upload mask PNG…</button>
-    <button id="maskClearButton">Forget uploaded mask</button>
-  </div>
+  <details class="section" data-section="Mask image">
+    <summary>Mask image</summary>
+    <p class="setting-help">With "Mask" set to "PNG file", the page uses <code>mask.png</code> from this folder,
+      unless you upload one here. Opaque parts of the PNG show the face; transparent parts stay black.</p>
+    <div class="button-row">
+      <input id="maskFileInput" type="file" accept="image/png" hidden>
+      <button id="maskUploadButton">Upload mask PNG…</button>
+      <button id="maskClearButton">Forget uploaded mask</button>
+    </div>
+  </details>
 
-  <h2>System</h2>
-  <div class="button-row">
-    <button id="fullscreenButton">Full screen (F)</button>
-    <button id="resetSettingsButton">Reset all settings</button>
-  </div>
+  <details class="section" data-section="System">
+    <summary>System</summary>
+    <div class="button-row">
+      <button id="fullscreenButton">Full screen (F)</button>
+      <button id="resetSettingsButton">Reset all settings</button>
+    </div>
+  </details>
 
   <p class="footer-note">
     Recognition by New American Public Art. Face detection by Google MediaPipe (Apache 2.0).<br>
@@ -359,18 +373,43 @@ function renderFrame(now) {
 
 // ===== Settings panel =====
 
+// Settings groups that start open; the others start closed. After that, the page
+// remembers what was left open.
+const GROUPS_OPEN_AT_FIRST = ["Camera preview", "Camera", "Framing"];
+const PANEL_SECTIONS_STORAGE_KEY = "recognition.settingsPanelSections.v1";
+
+/** Builds one collapsible section per settings group, with a row for each setting. */
 function buildSettingsControls() {
   const container = document.getElementById("settingsControls");
+  let section = null;
   for (const definition of SETTING_DEFINITIONS) {
     if (definition.type === "hidden") continue;   // set by layout.html, not by hand
     if (definition.group) {
-      const heading = document.createElement("h2");
+      section = document.createElement("details");
+      section.className = "section";
+      section.dataset.section = definition.group;
+      const heading = document.createElement("summary");
       heading.textContent = definition.group;
-      container.appendChild(heading);
+      section.appendChild(heading);
+      container.appendChild(section);
       continue;
     }
-    container.appendChild(buildSettingRow(definition));
+    section.appendChild(buildSettingRow(definition));
   }
+}
+
+/** Opens the sections that were open last time (or the starting ones) and remembers changes. */
+function setUpCollapsibleSections() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(PANEL_SECTIONS_STORAGE_KEY) || "{}"); } catch { /* use defaults */ }
+  document.querySelectorAll("#settingsPanel details.section").forEach(section => {
+    const name = section.dataset.section;
+    section.open = name in saved ? saved[name] : GROUPS_OPEN_AT_FIRST.includes(name);
+    section.addEventListener("toggle", () => {
+      saved[name] = section.open;
+      localStorage.setItem(PANEL_SECTIONS_STORAGE_KEY, JSON.stringify(saved));
+    });
+  });
 }
 
 function buildSettingRow(definition) {
@@ -524,6 +563,7 @@ function handleKeyDown(event) {
 }
 
 buildSettingsControls();
+setUpCollapsibleSections();
 setUpMaskUpload();
 loadMaskImage();
 scheduleReload();

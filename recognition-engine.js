@@ -116,6 +116,8 @@
     // Set by layout.html: carries the sculpture's 3D model into the projector's picture
     // (sculpture → projector, a 4×4 matrix). Not shown in the panel.
     { key: "sculptureToProjector", type: "hidden", defaultValue: SCOTTSDALE_SCULPTURE_TO_PROJECTOR },
+    // Which version of the saved settings this is, for one-time updates (see loadSettings).
+    { key: "settingsVersion", type: "hidden", defaultValue: 2 },
     { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
       help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
   ];
@@ -131,10 +133,24 @@
   function loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
-      return { ...defaultSettings(), ...saved };
+      return { ...defaultSettings(), ...updateOldSettings(saved) };
     } catch {
       return defaultSettings();
     }
+  }
+
+  /**
+   * One-time updates for settings saved by earlier versions:
+   *   version 1 → 2: the sculpture-outline mask arrived and became the default, so browsers
+   *   that had saved the old default ("PNG file") switch to it.
+   */
+  function updateOldSettings(saved) {
+    const isEmpty = Object.keys(saved).length === 0;
+    if (!isEmpty && (saved.settingsVersion ?? 1) < 2) {
+      if (saved.maskMode === "file") saved.maskMode = "sculpture";
+      saved.settingsVersion = 2;
+    }
+    return saved;
   }
 
   function saveSettings(settings) {
