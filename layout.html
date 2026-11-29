@@ -10,7 +10,8 @@
   What it's for:
     - Dial in where the projector, camera and sculpture go in a new gallery.
     - Check what the webcam sees and how big a visitor's face will be in its picture.
-    - Project the live webcam (through the mask) onto the virtual sculpture.
+    - Project the live webcam onto the virtual sculpture, face-tracked exactly like the
+      show (same code, recognition-engine.js, and the same saved settings as index.html).
     - Make a mask PNG that exactly matches the sculpture's outline as the projector
       sees it, for index.html to use.
 
@@ -86,6 +87,8 @@
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
   } }
 </script>
+<!-- Face tracking shared with index.html, so the 3D view tracks exactly like the show. -->
+<script src="recognition-engine.js"></script>
 <!-- The sculpture mesh and default mask, as a script so it loads from file:// too. -->
 <script src="sculpture-model.js"></script>
 </head>
@@ -127,6 +130,13 @@
   <div class="button-row">
     <button id="startWebcamButton">Start live webcam</button>
   </div>
+
+  <h2>Face tracking</h2>
+  <p class="help">The same tracking as the installation. These sliders are shared with
+    index.html's settings, so what you tune here is what the show uses.</p>
+  <canvas id="trackingPreview" width="332" height="187" style="width:100%;background:#000;border-radius:6px"></canvas>
+  <div id="trackingStatus" class="help"></div>
+  <div id="trackingFields"></div>
 
   <h2>Mask</h2>
   <p class="help">The mask decides where light leaves the projector. Ideally its edge sits
@@ -198,7 +208,7 @@ function defaultLayout() {
               fieldOfView: 78, ringDiameter: 0.56, ringBrightness: 0.6 },
     visitor: { x: 0.0, z: 4.6, height: 1.75, yaw: 0 },
     room: { width: 12, depth: 16, height: 7.5, centreZ: 1, showWalls: true, roomLight: 0.45 },
-    projection: { content: "camera", useMask: true, mirror: true },
+    projection: { content: "tracked", useMask: true, mirror: true },
   };
 }
 
@@ -251,6 +261,11 @@ webcamVideo.muted = true;
 webcamVideo.playsInline = true;
 
 let maskImage = null;   // an <img> or <canvas>; opaque parts let light through
+
+// Face tracking: the installation's own engine and saved settings (see recognition-engine.js).
+const trackingSettings = RecognitionEngine.loadSettings();
+const tracker = RecognitionEngine.createTracker(webcamVideo, trackingSettings);
+let trackingStatus = "Start the live webcam to see tracking.";
 
 // ===== Projector "shadow map" =====
 // Depth of the nearest surface in every direction the projector shines.
@@ -600,6 +615,11 @@ function applyLayout() {
 function layoutChanged() {
   applyLayout();
   saveLayout();
+  // "Turn output" means the same thing on both pages; keep the show's setting in step.
+  if (trackingSettings.outputRotation !== layout.projector.softwareTurn) {
+    trackingSettings.outputRotation = layout.projector.softwareTurn;
+    RecognitionEngine.saveSettings(trackingSettings);
+  }
 }
 
 // ===== Drawing the projected picture =====
@@ -648,6 +668,16 @@ function drawWebcamCover(context, width, height) {
   context.restore();
 }
 
+/** The installation's picture: the locked face, zoomed, centred and levelled. */
+function drawTrackedFace(context, width, height) {
+  if (!tracker.videoReady) {
+    drawTestGrid(context, width, height);
+    return;
+  }
+  tracker.update(performance.now(), width, height);
+  tracker.draw(context, width, height);
+}
+
 function drawProjectedPicture() {
   resizeContentCanvas();
   const degrees = Number(layout.projector.softwareTurn);
@@ -664,7 +694,8 @@ function drawProjectedPicture() {
   context.translate(-uprightWidth / 2, -uprightHeight / 2);
 
   const content = layout.projection.content;
-  if (content === "camera") drawWebcamCover(context, uprightWidth, uprightHeight);
+  if (content === "tracked") drawTrackedFace(context, uprightWidth, uprightHeight);
+  else if (content === "camera") drawWebcamCover(context, uprightWidth, uprightHeight);
   else if (content === "grid") drawTestGrid(context, uprightWidth, uprightHeight);
   else { context.fillStyle = "#fff"; context.fillRect(0, 0, uprightWidth, uprightHeight); }
 
@@ -726,6 +757,7 @@ function renderInset(rectangle, camera, labelElement) {
 function renderFrame() {
   orbitControls.update();
   drawProjectedPicture();
+  updateTrackingPanel();
   updateProjectorUniforms();
   renderProjectorDepth();
 
@@ -880,10 +912,22 @@ const OBJECT_FIELDS = {
 
 const PROJECTION_FIELDS = [
   { key: "content", label: "Picture", kind: "select",
-    options: [["camera", "Live webcam"], ["grid", "Test grid (check TOP)"], ["white", "Plain white"]] },
+    options: [["tracked", "Live webcam, face-tracked (like the show)"], ["camera", "Live webcam, whole picture"],
+              ["grid", "Test grid (check TOP)"], ["white", "Plain white"]] },
   { key: "useMask", label: "Use mask", kind: "checkbox" },
   { key: "mirror", label: "Mirror webcam", kind: "checkbox" },
 ];
+
+// Taken from the shared settings list, so labels and limits match index.html exactly.
+const TRACKING_FIELD_KEYS = ["faceSize", "offsetX", "offsetY", "scaleMax", "rotate", "positionResponse",
+                             "zoomResponse", "lostSeconds", "idleMode", "mirror"];
+
+function trackingFields() {
+  return TRACKING_FIELD_KEYS.map(key => {
+    const definition = RecognitionEngine.SETTING_DEFINITIONS.find(d => d.key === key);
+    return { ...definition, kind: definition.type, onChange: () => RecognitionEngine.saveSettings(trackingSettings) };
+  });
+}
 
 const ROOM_FIELDS = [
   { key: "width", label: "Room width", kind: "length" },
@@ -905,18 +949,19 @@ function buildField(section, field, container) {
   name.textContent = field.label;
   row.appendChild(name);
   const values = layout[section];
+  const changed = field.onChange || layoutChanged;
   let input;
 
   if (field.kind === "checkbox") {
     input = document.createElement("input");
     input.type = "checkbox";
-    input.addEventListener("change", () => { values[field.key] = input.checked; layoutChanged(); });
+    input.addEventListener("change", () => { values[field.key] = input.checked; changed(); });
     input.refresh = () => { input.checked = values[field.key]; };
     row.insertBefore(input, name);
   } else if (field.kind === "select") {
     input = document.createElement("select");
     for (const [value, text] of field.options) input.add(new Option(text, value));
-    input.addEventListener("change", () => { values[field.key] = input.value; layoutChanged(); });
+    input.addEventListener("change", () => { values[field.key] = input.value; changed(); });
     input.refresh = () => { input.value = values[field.key]; };
     row.appendChild(input);
   } else if (field.kind === "range") {
@@ -924,7 +969,7 @@ function buildField(section, field, container) {
     Object.assign(input, { type: "range", min: field.min, max: field.max, step: field.step });
     const valueText = document.createElement("span");
     valueText.className = "value";
-    input.addEventListener("input", () => { values[field.key] = Number(input.value); valueText.textContent = input.value; layoutChanged(); });
+    input.addEventListener("input", () => { values[field.key] = Number(input.value); valueText.textContent = input.value; changed(); });
     input.refresh = () => { input.value = values[field.key]; valueText.textContent = Number(values[field.key]).toFixed(2); };
     row.append(input, valueText);
   } else {
@@ -936,7 +981,7 @@ function buildField(section, field, container) {
     input.addEventListener("input", () => {
       if (input.value === "" || isNaN(Number(input.value))) return;
       values[field.key] = isLength ? Number(input.value) * lengthUnit() : Number(input.value);
-      layoutChanged();
+      changed();
     });
     input.refresh = () => {
       const value = isLength ? values[field.key] / lengthUnit() : values[field.key];
@@ -971,6 +1016,9 @@ function buildAllPanels() {
   const projection = document.getElementById("projectionFields");
   projection.innerHTML = "";
   PROJECTION_FIELDS.forEach(field => buildField("projection", field, projection));
+  const tracking = document.getElementById("trackingFields");
+  tracking.innerHTML = "";
+  trackingFields().forEach(field => buildField("__tracking", field, tracking));
   const room = document.getElementById("roomFields");
   room.innerHTML = "";
   buildUnitsField(room);
@@ -989,6 +1037,7 @@ function refreshFieldValues() {
 
 // The units setting lives at the top level of the layout; give buildField a view of it.
 Object.defineProperty(layout, "__root", { get: () => layout, enumerable: false, configurable: true });
+Object.defineProperty(layout, "__tracking", { get: () => trackingSettings, enumerable: false, configurable: true });
 
 // ===== Panel: actions for the selected object =====
 
@@ -1261,11 +1310,37 @@ async function startWebcam() {
     webcamVideo.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
     await webcamVideo.play();
     button.textContent = "Webcam running";
-    layout.projection.content = "camera";
+    layout.projection.content = "tracked";
+    loadFaceDetector();
     layoutChanged();
     refreshFieldValues();
   } catch (error) {
     button.textContent = `No webcam (${error.name || error.message})`;
+  }
+}
+
+async function loadFaceDetector() {
+  trackingStatus = "Loading face detector…";
+  try {
+    await tracker.loadDetector();
+    trackingStatus = "";
+  } catch (error) {
+    console.error(error);
+    trackingStatus = "Face detector could not load (internet?). Retrying in 30 s…";
+    setTimeout(loadFaceDetector, 30000);
+  }
+}
+
+/** Camera preview with detections, and a status line, under "Face tracking". */
+function updateTrackingPanel() {
+  const status = document.getElementById("trackingStatus");
+  if (tracker.videoReady) {
+    tracker.drawPreview(document.getElementById("trackingPreview"));
+    status.textContent = trackingStatus ||
+      (layout.projection.content === "tracked" ? tracker.describe(contentCanvas.height, contentCanvas.width)
+                                               : "Choose 'face-tracked' under What the projector shows.");
+  } else {
+    status.textContent = trackingStatus;
   }
 }
 

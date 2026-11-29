@@ -46,8 +46,13 @@ A 3D model of the installation for dialling in a new space. Open `layout.html` i
   the spec sheet), **lens shift**, picture shape, and roll (90° = on its side).
 - The beam is simulated: the picture lands on the sculpture with its own shadows, spills onto
   walls where the mask is bigger than the sculpture, and visitors cast shadows in it.
-- **What the projector shows:** live webcam (press *Start live webcam*), a test grid
-  (TOP should read upright on the sculpture), or plain white.
+- **What the projector shows:** the live webcam **face-tracked exactly like the show**
+  (press *Start live webcam*), the whole webcam picture, a test grid (TOP should read upright
+  on the sculpture), or plain white.
+- **Face tracking** shows the tracker's camera view and the main framing sliders (face size,
+  position, zoom, speeds). They're the same saved settings `index.html` uses, so a face size
+  tuned on the virtual sculpture is the one the show runs with. "Turn output" is shared too.
+  (Both pages need to be opened the same way, e.g. both from the folder, to share settings.)
 - Small views show what the **webcam** and the **projector** see. *Measurements* gives the
   throw distance, picture size at the sculpture, and how big a visitor's face is in the
   webcam picture (the detector needs roughly 40 px or more).

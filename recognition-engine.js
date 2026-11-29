@@ -1,0 +1,455 @@
+/*
+  recognition-engine.js — the face tracking behind Recognition, shared by two pages:
+    - index.html   the installation itself (draws to the projector)
+    - layout.html  the 3D planner (draws onto the virtual sculpture)
+
+  Given a <video> of the webcam, it finds faces, locks on to one person, and works out
+  the "virtual camera": which part of the webcam picture to show, how zoomed in, and how
+  far to turn it so the eyes are level. It then draws that framed picture into any 2D
+  canvas context. Masking and turning the output for a sideways projector are left to
+  each page.
+
+  Settings are described once here (SETTING_DEFINITIONS) and saved in localStorage under
+  one key. Both pages read and write the same saved settings, so tuning the tracking in
+  the 3D planner carries over to the show (when both are opened the same way, e.g. both
+  from the folder).
+
+  Loaded with a plain <script src>, so it also works when pages are opened from file://.
+  It creates one global: window.RecognitionEngine.
+
+  Open source under the MIT License.
+*/
+(function () {
+  "use strict";
+
+  // ===== Library and model locations =====
+
+  const MEDIAPIPE_VERSION = "0.10.14";
+  const MEDIAPIPE_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
+  const FACE_DETECTOR_MODEL_URL =
+    "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+
+  // ===== Settings =====
+  // Every adjustable value is described once here. index.html builds its settings panel
+  // from this list. Where an OBS Face Tracker setting did the same job, the help says so.
+
+  const SETTINGS_STORAGE_KEY = "recognition.settings.v1";
+
+  const SETTING_DEFINITIONS = [
+    { group: "Camera" },
+    { key: "cameraId", label: "Camera", type: "camera", defaultValue: "" },
+    { key: "mirror", label: "Mirror image", type: "checkbox", defaultValue: true,
+      help: "Like looking in a mirror. Turn off to show people as others see them." },
+
+    { group: "Finding faces" },
+    { key: "detectLeft", label: "Ignore left edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0,
+      help: "Fraction of the camera picture to skip (like the plugin's crop). Cropping also helps find faces further away." },
+    { key: "detectRight", label: "Ignore right edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+    { key: "detectTop", label: "Ignore top edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+    { key: "detectBottom", label: "Ignore bottom edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+    { key: "minConfidence", label: "Confidence needed", type: "range", min: 0.2, max: 0.95, step: 0.05, defaultValue: 0.5,
+      help: "Lower finds more faces but may lock on to things that aren't faces." },
+    { key: "lostSeconds", label: "Hold after losing (s)", type: "range", min: 0, max: 5, step: 0.1, defaultValue: 1.5,
+      help: "How long to keep the last face on screen after it disappears (like the tracking threshold)." },
+
+    { group: "Framing" },
+    { key: "faceSize", label: "Face size", type: "range", min: 0.1, max: 1.2, step: 0.01, defaultValue: 0.35,
+      help: "Face height as a fraction of the output height (the plugin's Zoom; you used 0.20 there)." },
+    { key: "offsetX", label: "Face position X", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0,
+      help: "0 is the centre, ±0.5 is the edge." },
+    { key: "offsetY", label: "Face position Y", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0 },
+    { key: "scaleMax", label: "Maximum zoom", type: "range", min: 1, max: 8, step: 0.1, defaultValue: 4.5,
+      help: "Limits zooming in on far-away faces, which would look blurry (the plugin's Scale Max)." },
+    { key: "rotate", label: "Level the eyes", type: "checkbox", defaultValue: true,
+      help: "Turns the picture so the eyes stay level when someone tilts their head (the plugin's Rotate)." },
+    { key: "maxTilt", label: "Maximum tilt (°)", type: "range", min: 0, max: 60, step: 1, defaultValue: 40 },
+
+    { group: "Movement" },
+    { key: "positionResponse", label: "Follow speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.35,
+      help: "Seconds to catch up with a move. Smaller is snappier, larger is smoother (replaces Kp / Ki / Td / LPF)." },
+    { key: "zoomResponse", label: "Zoom speed (s)", type: "range", min: 0.05, max: 3, step: 0.05, defaultValue: 0.8,
+      help: "Like the plugin's Attenuation and LPF z." },
+    { key: "rotationResponse", label: "Tilt speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.5 },
+
+    { group: "When nobody is there" },
+    { key: "idleMode", label: "Show", type: "select", defaultValue: "room",
+      options: [["room", "The whole camera view"], ["black", "Black"]] },
+    { key: "fadeSeconds", label: "Fade time (s)", type: "range", min: 0.1, max: 5, step: 0.1, defaultValue: 1 },
+
+    { group: "Look" },
+    { key: "brightness", label: "Brightness", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
+    { key: "contrast", label: "Contrast", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
+    { key: "saturation", label: "Colour", type: "range", min: 0, max: 2, step: 0.05, defaultValue: 1,
+      help: "0 is black and white." },
+
+    { group: "Output" },
+    { key: "outputRotation", label: "Turn output", type: "select", defaultValue: "0",
+      options: [["0", "0° (normal)"], ["90", "90° clockwise"], ["180", "180°"], ["270", "90° anticlockwise"]],
+      help: "For a projector mounted on its side. The mask and framing follow the turned picture." },
+    { key: "maskMode", label: "Mask", type: "select", defaultValue: "file",
+      options: [["file", "PNG file"], ["oval", "Built-in oval"], ["none", "No mask"]] },
+    { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
+      help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
+  ];
+
+  function defaultSettings() {
+    const defaults = {};
+    for (const definition of SETTING_DEFINITIONS) {
+      if (definition.key) defaults[definition.key] = definition.defaultValue;
+    }
+    return defaults;
+  }
+
+  function loadSettings() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
+      return { ...defaultSettings(), ...saved };
+    } catch {
+      return defaultSettings();
+    }
+  }
+
+  function saveSettings(settings) {
+    localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  }
+
+  // ===== Face detector (MediaPipe) =====
+  // One detector is shared by every tracker on the page; it loads the first time it's asked for.
+
+  let detectorPromise = null;
+
+  function loadDetector(minimumConfidence) {
+    if (!detectorPromise) {
+      detectorPromise = (async () => {
+        const vision = await import(`${MEDIAPIPE_URL}/vision_bundle.mjs`);
+        const fileset = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE_URL}/wasm`);
+        return createDetectorWithFallback(vision.FaceDetector, fileset, minimumConfidence);
+      })();
+      // If it fails (most likely no internet), let the next call try again.
+      detectorPromise.catch(() => { detectorPromise = null; });
+    }
+    return detectorPromise;
+  }
+
+  /** Uses the graphics card when it can, otherwise the CPU. */
+  async function createDetectorWithFallback(FaceDetector, fileset, minimumConfidence) {
+    for (const delegate of ["GPU", "CPU"]) {
+      try {
+        return await FaceDetector.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: FACE_DETECTOR_MODEL_URL, delegate },
+          // "IMAGE" mode: each call looks at a different part of the picture, so frames
+          // are not a continuous video from the detector's point of view.
+          runningMode: "IMAGE",
+          minDetectionConfidence: minimumConfidence,
+        });
+      } catch (error) {
+        if (delegate === "CPU") throw error;
+      }
+    }
+  }
+
+  // ===== Small helpers =====
+
+  /** Fraction of the remaining distance to cover this frame, for a given time constant. */
+  function easingStep(secondsElapsed, timeConstant) {
+    return 1 - Math.exp(-secondsElapsed / Math.max(0.01, timeConstant));
+  }
+
+  function clamp(value, low, high) {
+    return Math.max(low, Math.min(high, value));
+  }
+
+  // ===== Tracker =====
+
+  /**
+   * Creates a tracker for one webcam video.
+   *   video:    the <video> element showing the webcam
+   *   settings: a settings object (from loadSettings); read live, so changes apply at once
+   */
+  function createTracker(video, settings) {
+    const DETECTION_MAX_WIDTH = 640;
+    const detectionCanvas = document.createElement("canvas");
+    const detectionContext = detectionCanvas.getContext("2d");
+
+    let detector = null;
+    let lockedFace = null;        // the face being shown, or null when nobody is locked
+    let lockedFaceLastSeen = 0;   // time (ms) the locked face was last detected
+    let lastFaces = [];
+    let lastSearchRegion = null;
+    let searchStep = 0;
+    let lastVideoTime = -1;
+    let lastUpdateTime = performance.now();
+
+    // The virtual camera: a centre (camera pixels), a zoom (output pixels per camera pixel),
+    // a tilt (radians) and a brightness ("presence") used for fading in and out.
+    const view = { centerX: 0, centerY: 0, zoom: 1, tilt: 0, presence: 0, initialised: false };
+
+    function videoIsReady() {
+      return video.readyState >= 2 && video.videoWidth > 0;
+    }
+
+    // ----- Where to look -----
+
+    /** The part of the camera picture the detector looks at, in camera pixels. */
+    function detectionRegion() {
+      const width = video.videoWidth, height = video.videoHeight;
+      return {
+        x: settings.detectLeft * width,
+        y: settings.detectTop * height,
+        width: Math.max(16, width * (1 - settings.detectLeft - settings.detectRight)),
+        height: Math.max(16, height * (1 - settings.detectTop - settings.detectBottom)),
+      };
+    }
+
+    // The detector shrinks whatever it is given to 128×128 pixels before looking, so a face
+    // far from the camera becomes a few pixels and is missed. To see people across a room:
+    //   - While nobody is locked, search the picture in overlapping square tiles, one tile
+    //     per frame (plus the whole picture now and then, for faces close to the camera).
+    //   - Once someone is locked, only look in a window around their face, which keeps
+    //     them large in the detector's eyes and makes it ignore everyone else.
+
+    /** Overlapping square tiles that together cover the detection region. */
+    function searchTiles(region) {
+      const side = Math.min(region.width, region.height) * 0.6;
+      const step = side * 0.7;
+      const columns = Math.max(1, Math.ceil((region.width - side) / step) + 1);
+      const rows = Math.max(1, Math.ceil((region.height - side) / step) + 1);
+      const tiles = [];
+      for (let row = 0; row < rows; row++) {
+        for (let column = 0; column < columns; column++) {
+          tiles.push({
+            x: region.x + (columns > 1 ? (column * (region.width - side)) / (columns - 1) : (region.width - side) / 2),
+            y: region.y + (rows > 1 ? (row * (region.height - side)) / (rows - 1) : (region.height - side) / 2),
+            width: side,
+            height: side,
+          });
+        }
+      }
+      return tiles;
+    }
+
+    /** A square window around the locked face, kept inside the detection region. */
+    function trackingWindow(region, face) {
+      const side = face.size * 3.5;
+      if (side >= Math.min(region.width, region.height)) return region;   // face is close: look everywhere
+      return {
+        x: clamp(face.centerX - side / 2, region.x, region.x + region.width - side),
+        y: clamp(face.centerY - side / 2, region.y, region.y + region.height - side),
+        width: side,
+        height: side,
+      };
+    }
+
+    function regionToSearch() {
+      const region = detectionRegion();
+      if (lockedFace) return trackingWindow(region, lockedFace);
+      const candidates = [region, ...searchTiles(region)];
+      searchStep = (searchStep + 1) % candidates.length;
+      return candidates[searchStep];
+    }
+
+    /**
+     * Runs the detector on one part of the current frame. Returns faces in camera pixels:
+     * { centerX, centerY, size, tilt, score }, where tilt is the eye-line angle in radians.
+     */
+    function detectFaces(region) {
+      const shrink = Math.min(1, DETECTION_MAX_WIDTH / region.width);
+      detectionCanvas.width = Math.round(region.width * shrink);
+      detectionCanvas.height = Math.round(region.height * shrink);
+      detectionContext.drawImage(video,
+        region.x, region.y, region.width, region.height,
+        0, 0, detectionCanvas.width, detectionCanvas.height);
+
+      const result = detector.detect(detectionCanvas);
+
+      return result.detections.map(detection => {
+        const box = detection.boundingBox;
+        // Keypoints are 0–1 across the detection canvas: [0] is the person's right eye
+        // (left in the picture), [1] their left eye.
+        const [rightEye, leftEye] = detection.keypoints;
+        const eyeDx = (leftEye.x - rightEye.x) * region.width;
+        const eyeDy = (leftEye.y - rightEye.y) * region.height;
+        return {
+          centerX: region.x + (box.originX + box.width / 2) / shrink,
+          centerY: region.y + (box.originY + box.height / 2) / shrink,
+          size: box.height / shrink,
+          tilt: Math.atan2(eyeDy, eyeDx),
+          score: detection.categories[0].score,
+        };
+      });
+    }
+
+    // ----- Choosing and keeping one person -----
+    // The first face picked is the biggest (usually the nearest person). After that we stay
+    // with whichever face is closest to where that person was, so the view doesn't jump
+    // between people. If they are gone for longer than "Hold after losing", we let go.
+
+    function updateLockedFace(faces, now) {
+      if (lockedFace) {
+        const maximumJump = lockedFace.size * 1.5;
+        let closest = null, closestDistance = Infinity;
+        for (const face of faces) {
+          const distance = Math.hypot(face.centerX - lockedFace.centerX, face.centerY - lockedFace.centerY);
+          if (distance < closestDistance) { closest = face; closestDistance = distance; }
+        }
+        if (closest && closestDistance < maximumJump) {
+          lockedFace = closest;
+          lockedFaceLastSeen = now;
+          return;
+        }
+        if (now - lockedFaceLastSeen < settings.lostSeconds * 1000) return;  // hold on a little longer
+        lockedFace = null;
+      }
+      if (faces.length > 0) {
+        lockedFace = faces.reduce((biggest, face) => (face.size > biggest.size ? face : biggest));
+        lockedFaceLastSeen = now;
+      }
+    }
+
+    // ----- Virtual camera -----
+    // Each frame we work out where the view *should* be, then move part of the way there.
+    // The "speed" settings are time constants: after that many seconds the view has
+    // covered about two-thirds of the distance.
+
+    /** Zoom at which the camera picture just covers the whole output. */
+    function coverZoom(outputWidth, outputHeight) {
+      return Math.max(outputWidth / video.videoWidth, outputHeight / video.videoHeight);
+    }
+
+    function targetView(outputWidth, outputHeight) {
+      const minimumZoom = coverZoom(outputWidth, outputHeight);
+      if (!lockedFace) {
+        return {
+          centerX: video.videoWidth / 2,
+          centerY: video.videoHeight / 2,
+          zoom: minimumZoom,
+          tilt: 0,
+          presence: settings.idleMode === "black" ? 0 : 1,
+        };
+      }
+      const wantedZoom = (settings.faceSize * outputHeight) / lockedFace.size;
+      const maximumTilt = (settings.maxTilt * Math.PI) / 180;
+      return {
+        centerX: lockedFace.centerX,
+        centerY: lockedFace.centerY,
+        zoom: clamp(wantedZoom, minimumZoom, minimumZoom * settings.scaleMax),
+        tilt: settings.rotate ? clamp(lockedFace.tilt, -maximumTilt, maximumTilt) : 0,
+        presence: 1,
+      };
+    }
+
+    function moveView(target, secondsElapsed) {
+      if (!view.initialised) Object.assign(view, target, { presence: 0, initialised: true });
+      const positionStep = easingStep(secondsElapsed, settings.positionResponse);
+      const zoomStep = easingStep(secondsElapsed, settings.zoomResponse);
+      const tiltStep = easingStep(secondsElapsed, settings.rotationResponse);
+      const fadeStep = easingStep(secondsElapsed, settings.fadeSeconds / 3);
+
+      view.centerX += (target.centerX - view.centerX) * positionStep;
+      view.centerY += (target.centerY - view.centerY) * positionStep;
+      // Zoom eases in proportion (2× → 4× feels the same as 1× → 2×).
+      view.zoom = Math.exp(Math.log(view.zoom) + (Math.log(target.zoom) - Math.log(view.zoom)) * zoomStep);
+      view.tilt += (target.tilt - view.tilt) * tiltStep;
+      view.presence += (target.presence - view.presence) * fadeStep;
+    }
+
+    // ----- What each page calls -----
+
+    return {
+      /** Loads the face detector. Rejects if it can't (the page decides when to retry). */
+      async loadDetector() {
+        detector = await loadDetector(settings.minConfidence);
+        detector.setOptions({ minDetectionConfidence: settings.minConfidence });
+      },
+
+      setMinimumConfidence(value) {
+        if (detector) detector.setOptions({ minDetectionConfidence: value });
+      },
+
+      get detectorReady() { return Boolean(detector); },
+      get videoReady() { return videoIsReady(); },
+
+      /**
+       * Call once per animation frame with the size of the upright output picture.
+       * Runs the detector when the camera has a new frame, then eases the view.
+       */
+      update(now, outputWidth, outputHeight) {
+        const secondsElapsed = Math.min(0.25, (now - lastUpdateTime) / 1000);
+        lastUpdateTime = now;
+        if (!videoIsReady()) return;
+        if (detector && video.currentTime !== lastVideoTime) {
+          lastVideoTime = video.currentTime;
+          lastSearchRegion = regionToSearch();
+          lastFaces = detectFaces(lastSearchRegion);
+          updateLockedFace(lastFaces, now);
+        }
+        moveView(targetView(outputWidth, outputHeight), secondsElapsed);
+      },
+
+      /** Draws the framed, levelled camera picture into an upright output area. */
+      draw(context, outputWidth, outputHeight) {
+        if (!videoIsReady() || !view.initialised) return;
+        const mirrorSign = settings.mirror ? -1 : 1;
+        context.save();
+        context.translate(outputWidth * (0.5 + settings.offsetX), outputHeight * (0.5 + settings.offsetY));
+        // Turning by the eye-line angle levels the eyes. Mirroring flips the angle's direction.
+        context.rotate(-mirrorSign * view.tilt);
+        context.scale(mirrorSign * view.zoom, view.zoom);
+        context.filter =
+          `brightness(${settings.brightness * view.presence}) contrast(${settings.contrast}) saturate(${settings.saturation})`;
+        context.drawImage(video, -view.centerX, -view.centerY);
+        context.filter = "none";
+        context.restore();
+      },
+
+      /**
+       * Draws the whole camera picture with the detection area (orange dashes), where the
+       * detector looked this frame (blue) and the faces it found (green = locked).
+       */
+      drawPreview(canvas) {
+        if (!videoIsReady()) return;
+        const context = canvas.getContext("2d");
+        const scale = canvas.width / video.videoWidth;
+        const height = Math.round(video.videoHeight * scale);
+        if (canvas.height !== height) canvas.height = height;
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+        const outline = (box, colour, dash) => {
+          context.strokeStyle = colour;
+          context.setLineDash(dash);
+          context.strokeRect(box.x * scale, box.y * scale, box.width * scale, box.height * scale);
+          context.setLineDash([]);
+        };
+        outline(detectionRegion(), "rgba(242, 180, 90, 0.9)", [4, 4]);
+        if (lastSearchRegion) outline(lastSearchRegion, "rgba(90, 160, 255, 0.8)", []);
+
+        for (const face of lastFaces) {
+          const isLocked = face === lockedFace;
+          context.strokeStyle = isLocked ? "#4fd1a5" : "rgba(255, 255, 255, 0.6)";
+          context.lineWidth = isLocked ? 3 : 1.5;
+          const half = (face.size / 2) * scale;
+          context.strokeRect(face.centerX * scale - half, face.centerY * scale - half, half * 2, half * 2);
+        }
+        context.lineWidth = 1;
+      },
+
+      /** One line of text describing what the tracker is doing. */
+      describe(outputWidth, outputHeight) {
+        if (!videoIsReady()) return "no camera";
+        const zoom = view.zoom / coverZoom(outputWidth, outputHeight);
+        return `faces seen: ${lastFaces.length} · ${lockedFace ? "locked on (green)" : "nobody locked"} · zoom ${zoom.toFixed(2)}×`;
+      },
+
+      get lockedFace() { return lockedFace; },
+    };
+  }
+
+  window.RecognitionEngine = {
+    SETTING_DEFINITIONS,
+    SETTINGS_STORAGE_KEY,
+    defaultSettings,
+    loadSettings,
+    saveSettings,
+    createTracker,
+  };
+})();

@@ -11,11 +11,11 @@ State (2026-11-28): working in Chrome with a synthetic test camera. Not yet test
 webcam, projector or the real mask PNG.
 
 ## Files
-- `index.html`: the installation. Sections: settings schema (`SETTING_DEFINITIONS` drives the
-  panel and localStorage), camera (auto-retry), MediaPipe detector (IMAGE mode, GPU→CPU fallback,
-  30 s retry), search regions (tiles while unlocked, window around face while locked), lock-on,
-  virtual camera (exponential easing per axis; zoom eased in log space), mask (destination-in),
-  output rotation, settings panel, kiosk helpers (wake lock, cursor hide, optional reload timer).
+- `index.html`: the installation: camera (auto-retry), detector loading (30 s retry), mask
+  (destination-in), output rotation, settings panel built from the engine's `SETTING_DEFINITIONS`,
+  kiosk helpers (wake lock, cursor hide, optional reload timer). Tracking itself is in
+  `recognition-engine.js` (tiles while unlocked, window around the face while locked, lock-on,
+  per-axis exponential easing with zoom eased in log space).
 - `layout.html`: 3D layout planner (three.js 0.160.0 via importmap). Sculpture mesh from
   `sculpture-model.js`; projector, webcam + ring light, tripod, visitor and room are built from
   primitives. Layout state (metres, degrees, yaw 0 faces −Z toward the sculpture) is saved in
@@ -34,6 +34,11 @@ webcam, projector or the real mask PNG.
   projector tower ~6 m out with a 20 cm projector on top, tripod ~3 m out with a 56 cm ring
   light and webcam at ~1.75 m. CAD is mm, Z up, face looking −Y; three.js is m, Y up, face +Z.
 - `mask.png`: copy of `Tech & 3D Models/FaceMask.png` (the Scottsdale egg mask, 200×200).
+- `recognition-engine.js`: the tracking engine shared by index.html and layout.html (classic
+  script, global `RecognitionEngine`): `SETTING_DEFINITIONS`, load/save of the shared settings
+  (localStorage `recognition.settings.v1`), and `createTracker(video, settings)` with
+  `loadDetector()`, `update(now, w, h)`, `draw(ctx, w, h)`, `drawPreview(canvas)`, `describe()`.
+  It draws the framed face into an upright area; masking and output rotation stay in each page.
 - `methods.html`: playground comparing 5 tracking methods (skin, motion, template, BlazeFace, mesh).
 - `Start Recognition.command`: opens Chrome in kiosk mode with its own profile and
   `--use-fake-ui-for-media-stream` (auto camera permission, needed because Chrome doesn't keep
@@ -54,9 +59,6 @@ canvas stream of `https://storage.googleapis.com/mediapipe-assets/portrait.jpg`.
 - Face size default 0.35 (OBS used 0.20 but its dlib box and canvas differ).
 
 ## Known issues / next
-- layout.html projects the webcam like the installation's idle view (whole picture,
-  cover-fit); it doesn't run the face tracking/zoom yet. Sharing index.html's tracking code
-  with layout.html would make the simulation exact.
 - Needs internet for MediaPipe at startup. Offline would mean vendoring the library and model
   into the folder and serving locally (Chrome blocks fetch from file://).
 - Optional: maximum time on one person before switching to someone else.
