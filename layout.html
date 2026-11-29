@@ -208,7 +208,7 @@ function defaultLayout() {
                  throwRatio: 2.2, lensShift: 0, aspect: "16:9", softwareTurn: "90",
                  brightness: 1.2, showStand: true },
     webcam: { x: 0.0, y: 1.77, z: 3.03, yaw: 180, pitch: 0, roll: 0,
-              fieldOfView: 78, ringDiameter: 0.56, ringBrightness: 0.6 },
+              fieldOfView: 82.1, ringDiameter: 0.56, ringBrightness: 0.6 },   // MX Brio at 90° diagonal
     visitor: { x: 0.0, z: 4.6, height: 1.75, yaw: 0 },
     room: { width: 12, depth: 16, height: 7.5, centreZ: 1, showWalls: true, roomLight: 0.45 },
     projection: { content: "tracked", useMask: true, mirror: true },
@@ -993,7 +993,7 @@ const OBJECT_FIELDS = {
     { key: "pitch", label: "Tilt up", kind: "angle" },
     { key: "roll", label: "Roll", kind: "angle" },
     { key: "fieldOfView", label: "Field of view (°)", kind: "range", min: 30, max: 120, step: 1,
-      help: "Horizontal, from the webcam's spec (Logitech C920 ≈ 70°, Brio ≈ 65–90°)." },
+      help: "Horizontal. Webcam specs usually give the diagonal; the MX Brio buttons below convert it." },
     { key: "ringDiameter", label: "Ring light size", kind: "length" },
     { key: "ringBrightness", label: "Ring brightness", kind: "range", min: 0, max: 2, step: 0.05 },
   ],
@@ -1014,7 +1014,7 @@ const PROJECTION_FIELDS = [
 ];
 
 // Taken from the shared settings list, so labels and limits match index.html exactly.
-const TRACKING_FIELD_KEYS = ["framingMode", "faceSize", "offsetX", "offsetY", "scaleMax", "rotate", "positionResponse",
+const TRACKING_FIELD_KEYS = ["cameraResolution", "framingMode", "faceSize", "offsetX", "offsetY", "scaleMax", "rotate", "positionResponse",
                              "zoomResponse", "lostSeconds", "idleMode", "mirror"];
 
 function trackingFields() {
@@ -1151,6 +1151,11 @@ function buildSelectedActions() {
   }
   if (selectedKey === "webcam") {
     addButton("Aim at visitor's face", () => aimAt(layout.webcam, visitorFacePosition()));
+    // Logitech MX Brio: field of view selectable in Logi Options+ as 90°, 78° or 65° diagonal.
+    // Converted to horizontal for a 16:9 picture.
+    for (const [diagonal, horizontalDegrees] of [[90, 82.1], [78, 70.4], [65, 58.1]]) {
+      addButton(`MX Brio ${diagonal}°`, () => { layout.webcam.fieldOfView = horizontalDegrees; });
+    }
   }
   if (selectedKey === "sculpture") {
     addButton("Hang lower (indoor)", () => { layout.sculpture.y = SCULPTURE.halfSize[1] + 0.6; });
@@ -1201,7 +1206,8 @@ function updateMeasurements() {
   const face = visitorFacePosition();
   const webcamDistance = face.distanceTo(webcamGroup.position);
   const pictureHeightAtFace = 2 * webcamDistance * Math.tan((webcamVerticalFieldOfView() / 2) * DEGREES);
-  const facePixels = Math.round((VISITOR_FACE_HEIGHT / pictureHeightAtFace) * 1080);
+  const cameraRows = trackingSettings.cameraResolution === "1080p" ? 1080 : 2160;
+  const facePixels = Math.round((VISITOR_FACE_HEIGHT / pictureHeightAtFace) * cameraRows);
   webcamCamera.updateMatrixWorld();
   const faceOnScreen = face.clone().project(webcamCamera);
   const faceInView = faceOnScreen.z < 1 && Math.abs(faceOnScreen.x) < 1 && Math.abs(faceOnScreen.y) < 1;
@@ -1212,11 +1218,11 @@ function updateMeasurements() {
     `Projector → sculpture: ${formatLength(projectorDistance)}`,
     `  picture there: ${formatLength(shownWidth)} wide × ${formatLength(shownHeight)} tall`,
     `Webcam → visitor's face: ${formatLength(webcamDistance)}`,
-    `  face in 1080p picture: about ${facePixels} px tall`,
+    `  face in ${cameraRows}p picture: about ${facePixels} px tall`,
   ];
   let warnings = "";
   if (!faceInView) warnings += "\n⚠ The visitor's face is outside the webcam's view.";
-  if (facePixels < 40) warnings += "\n⚠ Face is small for the detector; move the camera closer or narrow its view.";
+  if (facePixels < 40 * cameraRows / 1080) warnings += "\n⚠ Face is small for the detector; move the camera closer or narrow its view.";
   if (shownHeight < SCULPTURE.halfSize[1] * 2) warnings += "\n⚠ The picture is shorter than the sculpture.";
   const targets = [trackingSettings.eyeTargetLeftX, trackingSettings.eyeTargetLeftY,
                    trackingSettings.eyeTargetRightX, trackingSettings.eyeTargetRightY];
@@ -1408,7 +1414,7 @@ function setUpLayoutButtons() {
 async function startWebcam() {
   const button = document.getElementById("startWebcamButton");
   try {
-    webcamVideo.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    webcamVideo.srcObject = await navigator.mediaDevices.getUserMedia({ video: RecognitionEngine.cameraConstraints(trackingSettings), audio: false });
     await webcamVideo.play();
     button.textContent = "Webcam running";
     layout.projection.content = "tracked";

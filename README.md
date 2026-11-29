@@ -18,6 +18,19 @@ setup with a single web page.
 
 You can also just open `index.html` in Chrome; it will ask for camera permission.
 
+## Camera: Logitech MX Brio
+
+- **Resolution:** the page asks for **4K at 30 fps** by default (Settings → Camera → Resolution).
+  The face is zoomed a lot, especially on a sideways projector, and 4K keeps it sharp. 1080p at
+  60 fps is the alternative if motion matters more or the computer struggles. Use a USB 3 port.
+- **Field of view:** the MX Brio offers 90°, 78° or 65° diagonal, chosen in Logi Options+.
+  Narrower makes far-away faces bigger for the detector; wider covers more of the room. In
+  `layout.html`, select the webcam and press *MX Brio 90° / 78° / 65°* to see the difference
+  in the webcam view and the "face in picture" measurement. Whatever you choose in Options+,
+  pick the same button in the layout page.
+- In Logi Options+, leave the camera's own digital zoom at 1× (the page does the zooming), and
+  check that the built-in privacy shutter is open.
+
 ## Setting it up
 
 Press **S** (or double-click the picture) to open the settings. Changes save automatically

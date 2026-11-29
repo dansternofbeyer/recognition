@@ -38,6 +38,10 @@
   const SETTING_DEFINITIONS = [
     { group: "Camera" },
     { key: "cameraId", label: "Camera", type: "camera", defaultValue: "" },
+    { key: "cameraResolution", label: "Resolution", type: "select", defaultValue: "4k",
+      options: [["4k", "4K (3840×2160, 30 fps): sharpest zoom"], ["1080p", "1080p (1920×1080, 60 fps): smoother, lighter"]],
+      help: "The picture is zoomed in a lot (often 4–8× on a sideways projector), so 4K keeps faces sharp. " +
+            "The Logitech MX Brio does 4K at 30 fps or 1080p at 60 fps." },
     { key: "mirror", label: "Mirror image", type: "checkbox", defaultValue: true,
       help: "Like looking in a mirror. Turn off to show people as others see them." },
 
@@ -120,6 +124,13 @@
 
   function saveSettings(settings) {
     localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  }
+
+  /** The getUserMedia video request for the chosen resolution. */
+  function cameraConstraints(settings) {
+    return settings.cameraResolution === "1080p"
+      ? { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 60 } }
+      : { width: { ideal: 3840 }, height: { ideal: 2160 }, frameRate: { ideal: 30 } };
   }
 
   // ===== Face detector (MediaPipe) =====
@@ -533,6 +544,7 @@
     defaultSettings,
     loadSettings,
     saveSettings,
+    cameraConstraints,
     createTracker,
   };
 })();

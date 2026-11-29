@@ -168,7 +168,7 @@ async function startCamera() {
   stopCamera();
   setStatus("camera", "Starting camera…");
 
-  const videoConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  const videoConstraints = RecognitionEngine.cameraConstraints(settings);
   if (settings.cameraId) videoConstraints.deviceId = { exact: settings.cameraId };
 
   try {
@@ -393,7 +393,7 @@ function buildSettingRow(definition) {
 function changeSetting(key, value) {
   settings[key] = value;
   saveSettings();
-  if (key === "cameraId") startCamera();
+  if (key === "cameraId" || key === "cameraResolution") startCamera();
   if (key === "minConfidence") tracker.setMinimumConfidence(value);
   if (key === "maskMode") loadMaskImage();
   if (key === "reloadHours") scheduleReload();
