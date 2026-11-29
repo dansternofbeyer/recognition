@@ -713,6 +713,28 @@
         context.lineWidth = 1;
       },
 
+      /**
+       * The framing right now, as the values the "Face size" and "Face position X / Y"
+       * sliders would need to produce it: face height as a share of the output height, and
+       * where the face's centre sits (0 = centre, ±0.5 = edge). Null when nobody is locked.
+       * Used to show what eye-target framing is doing on those (greyed-out) sliders.
+       */
+      framingAsSliderValues(outputWidth, outputHeight) {
+        if (!lockedFace || !view.initialised) return null;
+        const mirrorSign = settings.mirror ? -1 : 1;
+        // Where the face's centre lands, following the same steps as draw().
+        const fromViewX = mirrorSign * (lockedFace.centerX - view.centerX) * view.zoom;
+        const fromViewY = (lockedFace.centerY - view.centerY) * view.zoom;
+        const turn = -mirrorSign * view.tilt;
+        const outputX = outputWidth * view.anchorX + fromViewX * Math.cos(turn) - fromViewY * Math.sin(turn);
+        const outputY = outputHeight * view.anchorY + fromViewX * Math.sin(turn) + fromViewY * Math.cos(turn);
+        return {
+          faceSize: (lockedFace.size * view.zoom) / outputHeight,
+          offsetX: outputX / outputWidth - 0.5,
+          offsetY: outputY / outputHeight - 0.5,
+        };
+      },
+
       /** One line of text describing what the tracker is doing. */
       describe(outputWidth, outputHeight) {
         if (!videoIsReady()) return "no camera";
@@ -725,6 +747,16 @@
     };
   }
 
+  // Which settings each framing mode uses. The others are greyed out in the panels; in
+  // eye-target mode the face sliders show live what the framing is doing instead.
+  const FACE_FRAMING_KEYS = ["faceSize", "offsetX", "offsetY"];
+  const EYE_FRAMING_KEYS = ["eyeTargetLeftX", "eyeTargetLeftY", "eyeTargetRightX", "eyeTargetRightY"];
+
+  /** The settings that don't apply in the current framing mode. */
+  function unusedFramingKeys(settings) {
+    return settings.framingMode === "eyes" ? FACE_FRAMING_KEYS : EYE_FRAMING_KEYS;
+  }
+
   window.RecognitionEngine = {
     SETTING_DEFINITIONS,
     SETTINGS_STORAGE_KEY,
@@ -732,6 +764,7 @@
     loadSettings,
     saveSettings,
     cameraConstraints,
+    unusedFramingKeys,
     galleryLinkFragment,
     settingsFromGalleryFragment,
     sculpturePositions,

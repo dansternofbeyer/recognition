@@ -83,6 +83,8 @@
   .field .value { flex: 0 0 44px; text-align: right; font-variant-numeric: tabular-nums; }
   .field select { flex: 1; min-width: 0; }
   .field .unit { color: var(--muted); }
+  /* Settings the current framing mode doesn't use: greyed out and locked. */
+  .field.not-in-use { opacity: 0.4; }
   .help { color: var(--muted); font-size: 11.5px; margin: 2px 0 6px; }
   input[type=number], select { font: inherit; color: var(--text); background: #0f1317; border: 1px solid var(--panel-border); border-radius: 5px; padding: 3px 5px; }
   button { font: inherit; color: var(--text); background: #26303a; border: 1px solid var(--panel-border);
@@ -1175,6 +1177,7 @@ function buildField(values, field, container) {
     row.append(input, unit);
   }
   input.classList.add("layout-field");
+  input.dataset.key = field.key;
   input.refresh();
   container.appendChild(row);
   if (field.help) {
@@ -1440,16 +1443,42 @@ async function loadFaceDetector() {
   }
 }
 
+// In eye-target framing, Face size and Face position X / Y aren't used: they are greyed out
+// and show what the framing is doing right now (without saving it). Same idea as index.html.
+function updateFramingSliders(outputWidth, outputHeight) {
+  const unused = RecognitionEngine.unusedFramingKeys(trackingSettings);
+  const live = trackingSettings.framingMode === "eyes" && layout.projection.content === "tracked"
+    ? tracker.framingAsSliderValues(outputWidth, outputHeight) : null;
+  for (const input of document.querySelectorAll("#trackingFields input[type=range]")) {
+    const key = input.dataset.key;
+    const notInUse = unused.includes(key);
+    input.disabled = notInUse;
+    input.closest(".field").classList.toggle("not-in-use", notInUse);
+    input.title = notInUse ? "Set automatically by eye-target framing" : "";
+    if (!notInUse) {
+      // Back in use: show the saved value again instead of the last live one.
+      if (input.dataset.showingLive) { input.refresh(); delete input.dataset.showingLive; }
+      continue;
+    }
+    const value = live && key in live ? live[key] : trackingSettings[key];
+    input.value = value;
+    input.closest(".field").querySelector(".value").textContent = Number(value).toFixed(2);
+    input.dataset.showingLive = "yes";
+  }
+}
+
 /** Camera preview with detections, and a status line, under "Face tracking". */
 function updateTrackingPanel() {
   const status = document.getElementById("trackingStatus");
   if (tracker.videoReady) {
     tracker.drawPreview(document.getElementById("trackingPreview"));
     const upright = uprightSize(contentCanvas.width, contentCanvas.height);
+    updateFramingSliders(upright.width, upright.height);
     status.textContent = trackingStatus ||
       (layout.projection.content === "tracked" ? tracker.describe(upright.width, upright.height)
                                                : "Choose 'face-tracked' under What the projector shows.");
   } else {
+    updateFramingSliders(1, 1);   // no camera yet: just grey out the unused sliders
     status.textContent = trackingStatus;
   }
 }

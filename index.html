@@ -88,6 +88,8 @@
   details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
   details.section[open] > summary::before { transform: rotate(90deg); }
   .setting-row { margin: 8px 0; }
+  /* Settings the current framing mode doesn't use: greyed out and locked. */
+  .setting-row.not-in-use { opacity: 0.4; }
   .setting-row label { display: flex; align-items: center; gap: 8px; }
   .setting-row .setting-name { flex: 0 0 150px; }
   .setting-row input[type=range] { flex: 1; min-width: 0; }
@@ -362,6 +364,7 @@ function renderFrame(now) {
     applyMask(width, height);
   }
 
+  if (settingsPanel.classList.contains("open")) updateFramingSliders(width, height);
   if (settingsPanel.classList.contains("open") && tracker.videoReady) {
     tracker.drawPreview(previewCanvas);
     previewInfo.textContent =
@@ -369,6 +372,38 @@ function renderFrame(now) {
       tracker.describe(width, height);
   }
   requestAnimationFrame(renderFrame);
+}
+
+// ===== Framing sliders that follow the tracker =====
+// In eye-target framing, Face size and Face position X / Y aren't used, so they are greyed
+// out and show what the framing is doing right now instead. In face-size framing, the
+// eye targets are greyed out. What's shown never overwrites the saved values.
+
+const FRAMING_SLIDER_KEYS = ["faceSize", "offsetX", "offsetY",
+                             "eyeTargetLeftX", "eyeTargetLeftY", "eyeTargetRightX", "eyeTargetRightY"];
+
+function updateFramingSliders(outputWidth, outputHeight) {
+  const unused = RecognitionEngine.unusedFramingKeys(settings);
+  const live = settings.framingMode === "eyes" ? tracker.framingAsSliderValues(outputWidth, outputHeight) : null;
+  for (const key of FRAMING_SLIDER_KEYS) {
+    const input = document.querySelector(`[data-setting="${key}"]`);
+    if (!input) continue;
+    const notInUse = unused.includes(key);
+    input.disabled = notInUse;
+    input.closest(".setting-row").classList.toggle("not-in-use", notInUse);
+    input.title = notInUse ? (settings.framingMode === "eyes" ? "Set automatically by eye-target framing"
+                                                              : "Only used with eye-target framing") : "";
+    const value = notInUse && live && key in live ? live[key] : settings[key];
+    showSliderValue(input, value);
+  }
+}
+
+/** Moves a slider and its number to a value without saving anything. */
+function showSliderValue(input, value) {
+  if (document.activeElement === input) return;   // don't fight someone dragging it
+  const decimals = (String(input.step).split(".")[1] || "").length;
+  input.value = value;
+  input.closest(".setting-row").querySelector(".setting-value").textContent = Number(value).toFixed(decimals);
 }
 
 // ===== Settings panel =====

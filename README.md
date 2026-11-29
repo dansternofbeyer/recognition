@@ -81,7 +81,9 @@ The side panel is in sections you can open and close (it remembers which); *Hide
   sculpture. *Pick the sculpture's eyes* (select the sculpture) lets you click better eye points;
   the test grid shows the targets as red crosshairs. If the status says "at maximum zoom", the
   visitor is too far away for their eyes to spread that wide: raise *Maximum zoom* or bring
-  the camera closer.
+  the camera closer. In this mode *Face size* and *Face position X / Y* are greyed out and
+  move by themselves to show what the eye framing is doing (your saved values are kept for
+  the face-size mode).
 - **Face tracking** shows the tracker's camera view and the main framing sliders (face size,
   position, zoom, speeds). They're the same saved settings `index.html` uses, so a face size
   tuned on the virtual sculpture is the one the show runs with. "Turn output" is shared too.
