@@ -1,514 +1,341 @@
 <!DOCTYPE html>
 <!--
-  Recognition — a side-by-side playground of simple face tracking methods.
+  Recognition — browser version of the installation by New American Public Art.
 
-  It opens the webcam and runs one tracking method at a time on the live picture:
-    1. Skin colour   — find skin-coloured pixels, keep the biggest blob.
-    2. Motion        — compare each frame with the last one, follow what moves.
-    3. Template      — remember a small patch of your face, search for it nearby.
-    4. Face detector — a small neural network (MediaPipe BlazeFace) finds faces.
-    5. Face mesh     — a neural network (MediaPipe Face Landmarker) places 478 points.
+  The webcam watches the room. When someone steps into view, the page locks on to one
+  face and fills the projection with it: zoomed in, centred, and turned so the eyes are
+  level. The picture is cut out by a mask so the light falls only on the sculpture.
+  When the person leaves, it lets go and waits for the next face.
 
-  Methods 1–3 are plain JavaScript working on raw pixels, so you can read every step.
-  Methods 4–5 load Google's MediaPipe library and models from a CDN the first time
-  you pick them.
+  This replaces the OBS Studio + Face Tracker plugin setup with one web page:
+    - Face finding:  Google MediaPipe face detector (BlazeFace), loaded from a CDN.
+    - Following:     each value (position, zoom, tilt) eases toward its target, which
+                     plays the role of the plugin's PID / low-pass settings.
+    - Mask:          mask.png next to this file, an uploaded PNG, or a built-in oval.
+    - Sideways projector: the whole output can be turned 90°, 180° or 270°.
 
-  Open this file directly in a browser. No build step, no server.
+  Keys: S = settings, F = full screen, D = camera preview with detections.
+  Double-clicking the picture also opens the settings.
+
   Open source under the MIT License.
 -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Recognition — simple face tracking methods</title>
+<title>Recognition</title>
 <style>
-  /* ===== Page layout and colours ===== */
-  :root {
-    --background: #101418;
-    --panel: #1a2027;
-    --panel-border: #2a323c;
-    --text: #e6e9ec;
-    --text-muted: #9aa4ae;
-    --accent: #4fd1a5;
-    --warning: #f2b45a;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--background);
-    color: var(--text);
-    line-height: 1.45;
-  }
-  header, footer { padding: 14px 20px; }
-  header h1 { margin: 0; font-size: 1.35rem; }
-  header p { margin: 4px 0 0; color: var(--text-muted); font-size: 0.92rem; }
-  footer { color: var(--text-muted); font-size: 0.82rem; }
-  footer a { color: var(--accent); }
-
-  main {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 16px;
-    padding: 0 20px 10px;
-    align-items: flex-start;
-  }
-
-  /* ===== Camera stage ===== */
-  #stage {
-    flex: 1 1 560px;
-    position: relative;
+  /* ===== Full-screen projection surface ===== */
+  html, body {
+    margin: 0; height: 100%;
     background: #000;
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
     overflow: hidden;
-    aspect-ratio: 4 / 3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: #e6e9ec;
   }
-  #stageCanvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
-  #cameraVideo { display: none; }
-  #startOverlay {
-    position: absolute; inset: 0;
-    display: flex; flex-direction: column; gap: 10px;
-    align-items: center; justify-content: center;
-    text-align: center; padding: 20px;
-    background: rgba(0, 0, 0, 0.75);
-  }
-  #startOverlay p { color: var(--text-muted); margin: 0; max-width: 360px; font-size: 0.9rem; }
+  body.hide-cursor { cursor: none; }
+  #outputCanvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 
-  /* ===== Side panel ===== */
-  #sidePanel {
-    flex: 1 1 300px;
-    max-width: 440px;
-    display: flex; flex-direction: column; gap: 12px;
+  /* Small text shown only when something needs attention (no camera, model loading). */
+  #statusMessage {
+    position: fixed; left: 14px; bottom: 12px;
+    font-size: 14px; color: #8a949e;
+    pointer-events: none;
   }
-  .card {
-    background: var(--panel);
-    border: 1px solid var(--panel-border);
-    border-radius: 10px;
-    padding: 12px 14px;
-  }
-  .card h2 { margin: 0 0 8px; font-size: 0.95rem; color: var(--text-muted); font-weight: 600; }
+  #statusMessage:empty { display: none; }
 
-  #methodButtons { display: flex; flex-wrap: wrap; gap: 6px; }
+  /* ===== Settings panel (hidden during the show) ===== */
+  #settingsPanel {
+    position: fixed; top: 0; right: 0; bottom: 0;
+    width: min(380px, 100%);
+    overflow-y: auto;
+    background: rgba(20, 25, 31, 0.95);
+    border-left: 1px solid #2a323c;
+    padding: 14px 16px 30px;
+    font-size: 13px;
+    display: none;
+  }
+  #settingsPanel.open { display: block; }
+  #settingsPanel h1 { font-size: 17px; margin: 0 0 2px; }
+  #settingsPanel .subtitle { color: #8a949e; margin: 0 0 10px; }
+  #settingsPanel h2 {
+    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: #4fd1a5; margin: 18px 0 6px;
+  }
+  .setting-row { margin: 8px 0; }
+  .setting-row label { display: flex; align-items: center; gap: 8px; }
+  .setting-row .setting-name { flex: 0 0 150px; }
+  .setting-row input[type=range] { flex: 1; min-width: 0; }
+  .setting-row .setting-value { flex: 0 0 42px; text-align: right; font-variant-numeric: tabular-nums; }
+  .setting-row select { flex: 1; min-width: 0; }
+  .setting-help { color: #8a949e; font-size: 11.5px; margin: 2px 0 0; }
+  #previewCanvas { width: 100%; background: #000; border-radius: 6px; margin-top: 4px; }
+  #previewInfo { color: #8a949e; font-family: ui-monospace, Menlo, monospace; font-size: 11.5px; white-space: pre-line; }
+  .button-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   button {
-    font: inherit; font-size: 0.88rem;
-    color: var(--text);
-    background: #26303a;
-    border: 1px solid var(--panel-border);
-    border-radius: 7px;
-    padding: 7px 11px;
-    cursor: pointer;
+    font: inherit; color: #e6e9ec; background: #26303a;
+    border: 1px solid #2a323c; border-radius: 6px; padding: 6px 10px; cursor: pointer;
   }
-  button:hover { border-color: var(--accent); }
-  button.selected { background: var(--accent); color: #0b1a14; border-color: var(--accent); font-weight: 600; }
-  button.primary { background: var(--accent); color: #0b1a14; font-weight: 600; font-size: 1rem; padding: 10px 18px; }
-
-  #methodTitle { margin: 0 0 6px; font-size: 1.05rem; }
-  #methodHow { margin: 0 0 8px; font-size: 0.9rem; }
-  .pros-cons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; font-size: 0.84rem; }
-  .pros-cons ul { margin: 2px 0 0; padding-left: 18px; }
-  .pros-cons strong { color: var(--text-muted); }
-  #methodHint { margin: 8px 0 0; font-size: 0.86rem; color: var(--warning); }
-  #methodHint:empty { display: none; }
-
-  .option-row { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; margin: 6px 0; }
-  .option-row input[type=range] { flex: 1; }
-
-  #statusLine { font-family: ui-monospace, Menlo, monospace; font-size: 0.82rem; color: var(--text-muted); white-space: pre-line; }
+  button:hover { border-color: #4fd1a5; }
+  .footer-note { color: #8a949e; font-size: 11.5px; margin-top: 22px; }
+  .footer-note a { color: #4fd1a5; }
 </style>
 </head>
 <body>
 
-<header>
-  <h1>Recognition</h1>
-  <p>Five simple ways to follow a face with a webcam, from raw pixel tricks to small neural networks.
-     Everything runs in your browser; no video leaves your computer.</p>
-</header>
+<canvas id="outputCanvas"></canvas>
+<div id="statusMessage">Starting…</div>
 
-<main>
-  <div id="stage">
-    <canvas id="stageCanvas" width="640" height="480"></canvas>
-    <video id="cameraVideo" playsinline muted></video>
-    <div id="startOverlay">
-      <button id="startButton" class="primary">Start camera</button>
-      <p id="startMessage">Your browser will ask for permission to use the camera.</p>
-    </div>
+<aside id="settingsPanel">
+  <h1>Recognition — settings</h1>
+  <p class="subtitle">S: show/hide · F: full screen · D: camera preview. Changes save automatically.</p>
+
+  <h2>Camera preview</h2>
+  <canvas id="previewCanvas" width="320" height="180"></canvas>
+  <div id="previewInfo"></div>
+
+  <div id="settingsControls"></div>
+
+  <h2>Mask image</h2>
+  <p class="setting-help">With "Mask" set to "PNG file", the page uses <code>mask.png</code> from this folder,
+    unless you upload one here. Opaque parts of the PNG show the face; transparent parts stay black.</p>
+  <div class="button-row">
+    <input id="maskFileInput" type="file" accept="image/png" hidden>
+    <button id="maskUploadButton">Upload mask PNG…</button>
+    <button id="maskClearButton">Forget uploaded mask</button>
   </div>
 
-  <div id="sidePanel">
-    <div class="card">
-      <h2>Method</h2>
-      <div id="methodButtons"></div>
-    </div>
-
-    <div class="card">
-      <h3 id="methodTitle"></h3>
-      <p id="methodHow"></p>
-      <div class="pros-cons">
-        <div><strong>Good at</strong><ul id="methodPros"></ul></div>
-        <div><strong>Struggles with</strong><ul id="methodCons"></ul></div>
-      </div>
-      <p id="methodHint"></p>
-    </div>
-
-    <div class="card">
-      <h2>Options</h2>
-      <label class="option-row">
-        Smoothing
-        <input id="smoothingSlider" type="range" min="0" max="0.95" step="0.05" value="0.6">
-        <span id="smoothingValue">0.60</span>
-      </label>
-      <label class="option-row">
-        <input id="showDebugCheckbox" type="checkbox" checked>
-        Show what the method "sees" (masks, search area)
-      </label>
-      <label class="option-row">
-        <input id="showTrailCheckbox" type="checkbox" checked>
-        Show the path of the face centre
-      </label>
-      <div class="option-row"><button id="resetButton">Reset tracker</button></div>
-    </div>
-
-    <div class="card">
-      <h2>Status</h2>
-      <div id="statusLine">Camera not started.</div>
-    </div>
+  <h2>System</h2>
+  <div class="button-row">
+    <button id="fullscreenButton">Full screen (F)</button>
+    <button id="resetSettingsButton">Reset all settings</button>
   </div>
-</main>
 
-<footer>
-  Open source under the MIT License — see the <a href="LICENSE">LICENSE</a> file.
-  Methods 4 and 5 use Google's MediaPipe (Apache 2.0), loaded from a CDN.
-</footer>
+  <p class="footer-note">
+    Recognition by New American Public Art. Face detection by Google MediaPipe (Apache 2.0).<br>
+    Open source under the MIT License — see the <a href="LICENSE">LICENSE</a> file.
+    Compare other tracking methods on the <a href="methods.html">methods page</a>.
+  </p>
+</aside>
 
 <script type="module">
-// ===== Settings =====
-
-// Pixel methods work on a small copy of each frame. Fewer pixels = faster and less noisy.
-const ANALYSIS_WIDTH = 160;
+// ===== Library and model locations =====
 
 const MEDIAPIPE_VERSION = "0.10.14";
 const MEDIAPIPE_URL = `https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${MEDIAPIPE_VERSION}`;
 const FACE_DETECTOR_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
-const FACE_LANDMARKER_MODEL_URL =
-  "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 
-const TRAIL_LENGTH = 60;
+// ===== Settings =====
+// Every adjustable value is described once here. The settings panel is built from this
+// list, and values are saved in the browser (localStorage) so they survive a restart.
+// Where an OBS Face Tracker setting did the same job, the help text says so.
+
+const SETTINGS_STORAGE_KEY = "recognition.settings.v1";
+const MASK_STORAGE_KEY = "recognition.uploadedMask.v1";
+
+const SETTING_DEFINITIONS = [
+  { group: "Camera" },
+  { key: "cameraId", label: "Camera", type: "camera", defaultValue: "" },
+  { key: "mirror", label: "Mirror image", type: "checkbox", defaultValue: true,
+    help: "Like looking in a mirror. Turn off to show people as others see them." },
+
+  { group: "Finding faces" },
+  { key: "detectLeft", label: "Ignore left edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0,
+    help: "Fraction of the camera picture to skip (like the plugin's crop). Cropping also helps find faces further away." },
+  { key: "detectRight", label: "Ignore right edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+  { key: "detectTop", label: "Ignore top edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+  { key: "detectBottom", label: "Ignore bottom edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
+  { key: "minConfidence", label: "Confidence needed", type: "range", min: 0.2, max: 0.95, step: 0.05, defaultValue: 0.5,
+    help: "Lower finds more faces but may lock on to things that aren't faces." },
+  { key: "lostSeconds", label: "Hold after losing (s)", type: "range", min: 0, max: 5, step: 0.1, defaultValue: 1.5,
+    help: "How long to keep the last face on screen after it disappears (like the tracking threshold)." },
+
+  { group: "Framing" },
+  { key: "faceSize", label: "Face size", type: "range", min: 0.1, max: 1.2, step: 0.01, defaultValue: 0.35,
+    help: "Face height as a fraction of the output height (the plugin's Zoom; you used 0.20 there)." },
+  { key: "offsetX", label: "Face position X", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0,
+    help: "0 is the centre, ±0.5 is the edge." },
+  { key: "offsetY", label: "Face position Y", type: "range", min: -0.5, max: 0.5, step: 0.01, defaultValue: 0 },
+  { key: "scaleMax", label: "Maximum zoom", type: "range", min: 1, max: 8, step: 0.1, defaultValue: 4.5,
+    help: "Limits zooming in on far-away faces, which would look blurry (the plugin's Scale Max)." },
+  { key: "rotate", label: "Level the eyes", type: "checkbox", defaultValue: true,
+    help: "Turns the picture so the eyes stay level when someone tilts their head (the plugin's Rotate)." },
+  { key: "maxTilt", label: "Maximum tilt (°)", type: "range", min: 0, max: 60, step: 1, defaultValue: 40 },
+
+  { group: "Movement" },
+  { key: "positionResponse", label: "Follow speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.35,
+    help: "Seconds to catch up with a move. Smaller is snappier, larger is smoother (replaces Kp / Ki / Td / LPF)." },
+  { key: "zoomResponse", label: "Zoom speed (s)", type: "range", min: 0.05, max: 3, step: 0.05, defaultValue: 0.8,
+    help: "Like the plugin's Attenuation and LPF z." },
+  { key: "rotationResponse", label: "Tilt speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.5 },
+
+  { group: "When nobody is there" },
+  { key: "idleMode", label: "Show", type: "select", defaultValue: "room",
+    options: [["room", "The whole camera view"], ["black", "Black"]] },
+  { key: "fadeSeconds", label: "Fade time (s)", type: "range", min: 0.1, max: 5, step: 0.1, defaultValue: 1 },
+
+  { group: "Look" },
+  { key: "brightness", label: "Brightness", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
+  { key: "contrast", label: "Contrast", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
+  { key: "saturation", label: "Colour", type: "range", min: 0, max: 2, step: 0.05, defaultValue: 1,
+    help: "0 is black and white." },
+
+  { group: "Output" },
+  { key: "outputRotation", label: "Turn output", type: "select", defaultValue: "0",
+    options: [["0", "0° (normal)"], ["90", "90° clockwise"], ["180", "180°"], ["270", "90° anticlockwise"]],
+    help: "For a projector mounted on its side. The mask and framing follow the turned picture." },
+  { key: "maskMode", label: "Mask", type: "select", defaultValue: "file",
+    options: [["file", "PNG file"], ["oval", "Built-in oval"], ["none", "No mask"]] },
+  { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
+    help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
+];
+
+let settings = loadSettings();
+
+function defaultSettings() {
+  const defaults = {};
+  for (const definition of SETTING_DEFINITIONS) {
+    if (definition.key) defaults[definition.key] = definition.defaultValue;
+  }
+  return defaults;
+}
+
+function loadSettings() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_STORAGE_KEY) || "{}");
+    return { ...defaultSettings(), ...saved };
+  } catch {
+    return defaultSettings();
+  }
+}
+
+function saveSettings() {
+  localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+}
 
 // ===== Page elements =====
 
-const stageCanvas = document.getElementById("stageCanvas");
-const stageContext = stageCanvas.getContext("2d");
-const cameraVideo = document.getElementById("cameraVideo");
-const statusLine = document.getElementById("statusLine");
-const smoothingSlider = document.getElementById("smoothingSlider");
-const showDebugCheckbox = document.getElementById("showDebugCheckbox");
-const showTrailCheckbox = document.getElementById("showTrailCheckbox");
+const outputCanvas = document.getElementById("outputCanvas");
+const outputContext = outputCanvas.getContext("2d");
+const previewCanvas = document.getElementById("previewCanvas");
+const previewContext = previewCanvas.getContext("2d");
+const previewInfo = document.getElementById("previewInfo");
+const statusMessage = document.getElementById("statusMessage");
+const settingsPanel = document.getElementById("settingsPanel");
 
-// A small hidden canvas used to shrink each frame and read its pixels.
-const analysisCanvas = document.createElement("canvas");
-const analysisContext = analysisCanvas.getContext("2d", { willReadFrequently: true });
+const cameraVideo = document.createElement("video");
+cameraVideo.muted = true;
+cameraVideo.playsInline = true;
 
-// Another small canvas for turning a mask into a picture we can draw on top of the video.
-const debugCanvas = document.createElement("canvas");
-const debugContext = debugCanvas.getContext("2d");
+// The detector looks at a cropped, shrunk copy of the camera picture.
+const detectionCanvas = document.createElement("canvas");
+const detectionContext = detectionCanvas.getContext("2d");
+const DETECTION_MAX_WIDTH = 640;
 
-// ===== Shared state =====
+// ===== Status messages =====
 
-let analysisHeight = 120;
-let currentTracker = null;
-let smoothedBox = null;          // the box we actually draw, eased toward the raw result
-let centreTrail = [];            // recent face centres, for drawing the path
-let lastFrameTime = performance.now();
-let framesPerSecond = 0;
+const statusParts = { camera: "Starting camera…", detector: "Loading face detector…" };
 
-// ===== Small helpers =====
-
-/** Converts an RGBA pixel array into one brightness value (0–255) per pixel. */
-function toGrayscale(rgbaPixels) {
-  const gray = new Uint8ClampedArray(rgbaPixels.length / 4);
-  for (let i = 0; i < gray.length; i++) {
-    const r = rgbaPixels[i * 4], g = rgbaPixels[i * 4 + 1], b = rgbaPixels[i * 4 + 2];
-    gray[i] = 0.299 * r + 0.587 * g + 0.114 * b;
-  }
-  return gray;
+function setStatus(part, text) {
+  statusParts[part] = text;
+  statusMessage.textContent = Object.values(statusParts).filter(Boolean).join(" · ");
 }
 
-/**
- * Finds the biggest group of touching "on" pixels in a mask (a flood fill).
- * Returns its bounding box in analysis pixels, or null if the mask is empty.
- */
-function findLargestBlob(mask, width, height) {
-  const visited = new Uint8Array(mask.length);
-  const stack = [];
-  let best = null;
+// ===== Camera =====
 
-  for (let start = 0; start < mask.length; start++) {
-    if (!mask[start] || visited[start]) continue;
+let cameraRetryTimer = null;
 
-    let pixelCount = 0;
-    let minX = width, minY = height, maxX = 0, maxY = 0;
-    stack.push(start);
-    visited[start] = 1;
+async function startCamera() {
+  clearTimeout(cameraRetryTimer);
+  stopCamera();
+  setStatus("camera", "Starting camera…");
 
-    while (stack.length > 0) {
-      const index = stack.pop();
-      const x = index % width, y = (index - x) / width;
-      pixelCount++;
-      if (x < minX) minX = x; if (x > maxX) maxX = x;
-      if (y < minY) minY = y; if (y > maxY) maxY = y;
+  const videoConstraints = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  if (settings.cameraId) videoConstraints.deviceId = { exact: settings.cameraId };
 
-      // Visit the four direct neighbours.
-      const neighbours = [
-        x > 0 ? index - 1 : -1,
-        x < width - 1 ? index + 1 : -1,
-        y > 0 ? index - width : -1,
-        y < height - 1 ? index + width : -1,
-      ];
-      for (const next of neighbours) {
-        if (next >= 0 && mask[next] && !visited[next]) {
-          visited[next] = 1;
-          stack.push(next);
-        }
-      }
+  try {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
+    } catch (error) {
+      // The saved camera may be unplugged; fall back to any camera.
+      if (!settings.cameraId) throw error;
+      delete videoConstraints.deviceId;
+      stream = await navigator.mediaDevices.getUserMedia({ video: videoConstraints, audio: false });
     }
+    cameraVideo.srcObject = stream;
+    await cameraVideo.play();
 
-    if (!best || pixelCount > best.pixelCount) {
-      best = { pixelCount, x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1 };
-    }
+    // If the camera is unplugged or crashes, try again every few seconds.
+    stream.getVideoTracks()[0].addEventListener("ended", () => scheduleCameraRetry("Camera disconnected."));
+    setStatus("camera", "");
+    fillCameraList();
+  } catch (error) {
+    scheduleCameraRetry(`No camera (${error.name || error.message}).`);
   }
-  return best;
 }
 
-/** Scales a box from analysis pixels up to video pixels. */
-function analysisBoxToVideo(box) {
-  const scale = cameraVideo.videoWidth / ANALYSIS_WIDTH;
-  return { x: box.x * scale, y: box.y * scale, width: box.width * scale, height: box.height * scale };
+function stopCamera() {
+  const stream = cameraVideo.srcObject;
+  if (stream) stream.getTracks().forEach(track => track.stop());
+  cameraVideo.srcObject = null;
 }
 
-/** Draws a mask (one byte per pixel) as a tinted see-through layer over the video. */
-function drawMaskOverlay(mask, red, green, blue) {
-  const image = debugContext.createImageData(ANALYSIS_WIDTH, analysisHeight);
-  for (let i = 0; i < mask.length; i++) {
-    if (!mask[i]) continue;
-    image.data[i * 4] = red;
-    image.data[i * 4 + 1] = green;
-    image.data[i * 4 + 2] = blue;
-    image.data[i * 4 + 3] = 120;
+function scheduleCameraRetry(reason) {
+  setStatus("camera", `${reason} Retrying…`);
+  cameraRetryTimer = setTimeout(startCamera, 4000);
+}
+
+function cameraIsReady() {
+  return cameraVideo.readyState >= 2 && cameraVideo.videoWidth > 0;
+}
+
+/** Fills the camera drop-down. Camera names are only available after permission is given. */
+async function fillCameraList() {
+  const select = document.querySelector('[data-setting="cameraId"]');
+  if (!select || !navigator.mediaDevices?.enumerateDevices) return;
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+  const activeId = cameraVideo.srcObject?.getVideoTracks()[0]?.getSettings().deviceId;
+  select.innerHTML = "";
+  devices.forEach((device, index) => {
+    const option = document.createElement("option");
+    option.value = device.deviceId;
+    option.textContent = device.label || `Camera ${index + 1}`;
+    select.appendChild(option);
+  });
+  select.value = settings.cameraId || activeId || "";
+}
+
+// ===== Face detector (MediaPipe) =====
+
+let faceDetector = null;
+
+async function loadFaceDetector() {
+  setStatus("detector", "Loading face detector…");
+  try {
+    const vision = await import(`${MEDIAPIPE_URL}/vision_bundle.mjs`);
+    const fileset = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE_URL}/wasm`);
+    faceDetector = await createDetectorWithFallback(vision.FaceDetector, fileset);
+    setStatus("detector", "");
+  } catch (error) {
+    console.error(error);
+    // Most likely no internet. Keep showing the camera and try again later.
+    setStatus("detector", "Face detector could not load (internet?). Retrying in 30 s…");
+    setTimeout(loadFaceDetector, 30000);
   }
-  debugContext.putImageData(image, 0, 0);
-  stageContext.imageSmoothingEnabled = false;
-  stageContext.drawImage(debugCanvas, 0, 0, stageCanvas.width, stageCanvas.height);
-  stageContext.imageSmoothingEnabled = true;
 }
 
-// ===== Method 1: Skin colour =====
-// Skin of every tone sits in a narrow band of "chroma" (colour without brightness).
-// Converting RGB to YCbCr separates brightness (Y) from colour (Cb, Cr), so one
-// fixed range of Cb/Cr catches skin in light and shade alike.
-
-function createSkinColourTracker() {
-  return {
-    track(frame) {
-      const { pixels, width, height } = frame;
-      const mask = new Uint8Array(width * height);
-      for (let i = 0; i < mask.length; i++) {
-        const r = pixels[i * 4], g = pixels[i * 4 + 1], b = pixels[i * 4 + 2];
-        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
-        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
-        mask[i] = cb >= 77 && cb <= 127 && cr >= 133 && cr <= 173 ? 1 : 0;
-      }
-
-      const blob = findLargestBlob(mask, width, height);
-      // Ignore tiny specks: a face should cover at least ~1% of the picture.
-      const minimumPixels = width * height * 0.01;
-      const box = blob && blob.pixelCount > minimumPixels ? analysisBoxToVideo(blob) : null;
-
-      return {
-        box,
-        drawDebug: () => drawMaskOverlay(mask, 255, 80, 200),
-        info: blob ? `largest skin blob: ${blob.pixelCount} px` : "no skin found",
-      };
-    },
-  };
-}
-
-// ===== Method 2: Motion =====
-// Subtract the previous frame from this one. Pixels that changed a lot are "moving".
-// People rarely hold perfectly still, so the moving region is often the head.
-// When nothing moves we keep the last box: a still face is still there.
-
-function createMotionTracker() {
-  let previousGray = null;
-  let lastBox = null;
-  const CHANGE_THRESHOLD = 28;   // brightness change (0–255) that counts as movement
-
-  return {
-    track(frame) {
-      const gray = toGrayscale(frame.pixels);
-      const mask = new Uint8Array(gray.length);
-      let movingCount = 0, sumX = 0, sumY = 0;
-
-      if (previousGray) {
-        for (let i = 0; i < gray.length; i++) {
-          if (Math.abs(gray[i] - previousGray[i]) > CHANGE_THRESHOLD) {
-            mask[i] = 1;
-            movingCount++;
-            sumX += i % frame.width;
-            sumY += Math.floor(i / frame.width);
-          }
-        }
-      }
-      previousGray = gray;
-
-      // Need a meaningful amount of motion, otherwise it's just camera noise.
-      if (movingCount > frame.width * frame.height * 0.005) {
-        // Use the spread (standard deviation) of moving pixels to size the box,
-        // which is less fooled by a few stray pixels than min/max would be.
-        const meanX = sumX / movingCount, meanY = sumY / movingCount;
-        let varianceX = 0, varianceY = 0;
-        for (let i = 0; i < mask.length; i++) {
-          if (!mask[i]) continue;
-          const dx = (i % frame.width) - meanX, dy = Math.floor(i / frame.width) - meanY;
-          varianceX += dx * dx; varianceY += dy * dy;
-        }
-        const spreadX = Math.sqrt(varianceX / movingCount) * 2;
-        const spreadY = Math.sqrt(varianceY / movingCount) * 2;
-        lastBox = analysisBoxToVideo({ x: meanX - spreadX, y: meanY - spreadY, width: spreadX * 2, height: spreadY * 2 });
-      }
-
-      return {
-        box: lastBox,
-        drawDebug: () => drawMaskOverlay(mask, 80, 200, 255),
-        info: `moving pixels: ${movingCount}`,
-      };
-    },
-    reset() { previousGray = null; lastBox = null; },
-  };
-}
-
-// ===== Method 3: Template matching =====
-// Take a small picture ("template") of the face once. On every new frame, slide it
-// around the last known position and pick the spot where the pixels differ least
-// (sum of absolute differences). Blend a little of each new match into the template
-// so it slowly adapts to turning heads and changing light.
-
-function createTemplateTracker() {
-  const TEMPLATE_SIZE = 28;      // template is TEMPLATE_SIZE x TEMPLATE_SIZE analysis pixels
-  const SEARCH_RADIUS = 10;      // how far (in analysis pixels) to look each frame
-  const ADAPT_RATE = 0.08;       // how much of each new match is blended into the template
-
-  let template = null;           // Float32Array of brightness values
-  let position = null;           // top-left corner of the template in analysis pixels
-  let pendingGrab = null;        // where the user clicked, waiting for the next frame
-  let lastMatchQuality = 0;
-
-  function copyPatch(gray, width, left, top) {
-    const patch = new Float32Array(TEMPLATE_SIZE * TEMPLATE_SIZE);
-    for (let y = 0; y < TEMPLATE_SIZE; y++) {
-      for (let x = 0; x < TEMPLATE_SIZE; x++) {
-        patch[y * TEMPLATE_SIZE + x] = gray[(top + y) * width + (left + x)];
-      }
-    }
-    return patch;
-  }
-
-  function differenceAt(gray, width, left, top) {
-    let total = 0;
-    for (let y = 0; y < TEMPLATE_SIZE; y++) {
-      const rowStart = (top + y) * width + left;
-      for (let x = 0; x < TEMPLATE_SIZE; x++) {
-        total += Math.abs(gray[rowStart + x] - template[y * TEMPLATE_SIZE + x]);
-      }
-    }
-    return total / (TEMPLATE_SIZE * TEMPLATE_SIZE);   // average difference per pixel
-  }
-
-  function clampCorner(value, limit) {
-    return Math.max(0, Math.min(limit - TEMPLATE_SIZE, Math.round(value)));
-  }
-
-  return {
-    hint: "Click on your face in the picture to grab a template (or it grabs the centre automatically).",
-
-    /** Called with a click position in analysis pixels. */
-    grabAt(analysisX, analysisY) { pendingGrab = { x: analysisX, y: analysisY }; },
-
-    track(frame) {
-      const { width, height } = frame;
-      const gray = toGrayscale(frame.pixels);
-
-      // No template yet: take one from the click, or from the middle of the picture.
-      if (!template || pendingGrab) {
-        const centre = pendingGrab || { x: width / 2, y: height / 2 };
-        position = {
-          x: clampCorner(centre.x - TEMPLATE_SIZE / 2, width),
-          y: clampCorner(centre.y - TEMPLATE_SIZE / 2, height),
-        };
-        template = copyPatch(gray, width, position.x, position.y);
-        pendingGrab = null;
-      }
-
-      // Search every position within SEARCH_RADIUS for the best match.
-      let bestDifference = Infinity, bestX = position.x, bestY = position.y;
-      for (let dy = -SEARCH_RADIUS; dy <= SEARCH_RADIUS; dy++) {
-        for (let dx = -SEARCH_RADIUS; dx <= SEARCH_RADIUS; dx++) {
-          const left = position.x + dx, top = position.y + dy;
-          if (left < 0 || top < 0 || left + TEMPLATE_SIZE > width || top + TEMPLATE_SIZE > height) continue;
-          const difference = differenceAt(gray, width, left, top);
-          if (difference < bestDifference) { bestDifference = difference; bestX = left; bestY = top; }
-        }
-      }
-      position = { x: bestX, y: bestY };
-      lastMatchQuality = Math.max(0, 1 - bestDifference / 60);
-
-      // Slowly adapt the template toward what we see now.
-      const current = copyPatch(gray, width, bestX, bestY);
-      for (let i = 0; i < template.length; i++) {
-        template[i] = template[i] * (1 - ADAPT_RATE) + current[i] * ADAPT_RATE;
-      }
-
-      const box = analysisBoxToVideo({ x: bestX, y: bestY, width: TEMPLATE_SIZE, height: TEMPLATE_SIZE });
-      const searchBox = analysisBoxToVideo({
-        x: bestX - SEARCH_RADIUS, y: bestY - SEARCH_RADIUS,
-        width: TEMPLATE_SIZE + SEARCH_RADIUS * 2, height: TEMPLATE_SIZE + SEARCH_RADIUS * 2,
-      });
-
-      return {
-        box,
-        drawDebug: () => drawVideoBox(searchBox, "rgba(242, 180, 90, 0.8)", [6, 6]),
-        info: `match quality: ${(lastMatchQuality * 100).toFixed(0)}%`,
-      };
-    },
-    reset() { template = null; position = null; },
-  };
-}
-
-// ===== Methods 4 and 5: MediaPipe neural networks =====
-// The library is large, so it loads only when one of these methods is first picked.
-
-let mediaPipeModulePromise = null;
-
-function loadMediaPipe() {
-  if (!mediaPipeModulePromise) {
-    mediaPipeModulePromise = (async () => {
-      const vision = await import(`${MEDIAPIPE_URL}/vision_bundle.mjs`);
-      const fileset = await vision.FilesetResolver.forVisionTasks(`${MEDIAPIPE_URL}/wasm`);
-      return { vision, fileset };
-    })();
-  }
-  return mediaPipeModulePromise;
-}
-
-/** Creates a MediaPipe task, trying the graphics card first and falling back to the CPU. */
-async function createMediaPipeTask(TaskClass, fileset, modelUrl, extraOptions) {
+/** Uses the graphics card when it can, otherwise the CPU. */
+async function createDetectorWithFallback(FaceDetector, fileset) {
   for (const delegate of ["GPU", "CPU"]) {
     try {
-      return await TaskClass.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: modelUrl, delegate },
-        runningMode: "VIDEO",
-        ...extraOptions,
+      return await FaceDetector.createFromOptions(fileset, {
+        baseOptions: { modelAssetPath: FACE_DETECTOR_MODEL_URL, delegate },
+        // "IMAGE" mode: each call looks at a different part of the picture, so frames
+        // are not a continuous video from the detector's point of view.
+        runningMode: "IMAGE",
+        minDetectionConfidence: settings.minConfidence,
       });
     } catch (error) {
       if (delegate === "CPU") throw error;
@@ -516,288 +343,507 @@ async function createMediaPipeTask(TaskClass, fileset, modelUrl, extraOptions) {
   }
 }
 
+/** The part of the camera picture the detector looks at, in camera pixels. */
+function detectionRegion() {
+  const width = cameraVideo.videoWidth, height = cameraVideo.videoHeight;
+  const left = settings.detectLeft * width;
+  const top = settings.detectTop * height;
+  return {
+    x: left,
+    y: top,
+    width: Math.max(16, width * (1 - settings.detectLeft - settings.detectRight)),
+    height: Math.max(16, height * (1 - settings.detectTop - settings.detectBottom)),
+  };
+}
+
+// ===== Where to look this frame =====
+// The detector shrinks whatever it is given to 128×128 pixels before looking, so a face
+// far from the camera becomes a few pixels and is missed. To see people across a room:
+//   - While nobody is locked, we search the picture in overlapping square tiles, one tile
+//     per frame (plus the whole picture now and then, for faces close to the camera).
+//   - Once someone is locked, we only look in a window around their face, which keeps
+//     them large in the detector's eyes and makes it ignore everyone else.
+
+let searchStep = 0;
+
+/** Overlapping square tiles that together cover the detection region. */
+function searchTiles(region) {
+  const side = Math.min(region.width, region.height) * 0.6;
+  const step = side * 0.7;
+  const columns = Math.max(1, Math.ceil((region.width - side) / step) + 1);
+  const rows = Math.max(1, Math.ceil((region.height - side) / step) + 1);
+  const tiles = [];
+  for (let row = 0; row < rows; row++) {
+    for (let column = 0; column < columns; column++) {
+      tiles.push({
+        x: region.x + (columns > 1 ? (column * (region.width - side)) / (columns - 1) : (region.width - side) / 2),
+        y: region.y + (rows > 1 ? (row * (region.height - side)) / (rows - 1) : (region.height - side) / 2),
+        width: side,
+        height: side,
+      });
+    }
+  }
+  return tiles;
+}
+
+/** A square window around the locked face, kept inside the detection region. */
+function trackingWindow(region, face) {
+  const side = face.size * 3.5;
+  if (side >= Math.min(region.width, region.height)) return region;   // face is close: look everywhere
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+  return {
+    x: clamp(face.centerX - side / 2, region.x, region.x + region.width - side),
+    y: clamp(face.centerY - side / 2, region.y, region.y + region.height - side),
+    width: side,
+    height: side,
+  };
+}
+
+/** Picks the part of the camera picture the detector will look at this frame. */
+function regionToSearch() {
+  const region = detectionRegion();
+  if (lockedFace) return trackingWindow(region, lockedFace);
+  const candidates = [region, ...searchTiles(region)];
+  searchStep = (searchStep + 1) % candidates.length;
+  return candidates[searchStep];
+}
+
 /**
- * Wraps a slow-to-load neural network so the page keeps running while it downloads.
- * `buildTask` loads the model; `readResult` turns its output into a box and points.
+ * Runs the detector on one part of the current frame. Returns faces in camera pixels:
+ * { centerX, centerY, size, tilt, score }, where tilt is the eye-line angle in radians.
  */
-function createNeuralTracker(buildTask, readResult) {
-  let task = null;
-  let loadError = null;
-  buildTask().then(t => { task = t; }).catch(error => { loadError = error; console.error(error); });
+function detectFaces(region) {
+  const shrink = Math.min(1, DETECTION_MAX_WIDTH / region.width);
+  detectionCanvas.width = Math.round(region.width * shrink);
+  detectionCanvas.height = Math.round(region.height * shrink);
+  detectionContext.drawImage(cameraVideo,
+    region.x, region.y, region.width, region.height,
+    0, 0, detectionCanvas.width, detectionCanvas.height);
 
-  return {
-    track() {
-      if (loadError) return { box: null, info: `failed to load: ${loadError.message}` };
-      if (!task) return { box: null, info: "downloading model…" };
-      const result = task.detectForVideo(cameraVideo, performance.now());
-      return readResult(result);
-    },
-  };
+  const result = faceDetector.detect(detectionCanvas);
+
+  return result.detections.map(detection => {
+    const box = detection.boundingBox;
+    // Keypoints are 0–1 across the detection canvas: [0] is the person's right eye
+    // (left in the picture), [1] their left eye.
+    const [rightEye, leftEye] = detection.keypoints;
+    const eyeDx = (leftEye.x - rightEye.x) * region.width;
+    const eyeDy = (leftEye.y - rightEye.y) * region.height;
+    return {
+      centerX: region.x + (box.originX + box.width / 2) / shrink,
+      centerY: region.y + (box.originY + box.height / 2) / shrink,
+      size: box.height / shrink,
+      tilt: Math.atan2(eyeDy, eyeDx),
+      score: detection.categories[0].score,
+    };
+  });
 }
 
-function createFaceDetectorTracker() {
-  return createNeuralTracker(
-    async () => {
-      const { vision, fileset } = await loadMediaPipe();
-      return createMediaPipeTask(vision.FaceDetector, fileset, FACE_DETECTOR_MODEL_URL, { minDetectionConfidence: 0.5 });
-    },
-    result => {
-      const face = result.detections[0];
-      if (!face) return { box: null, info: "no face found" };
-      const b = face.boundingBox;
-      // The six keypoints are eyes, nose tip, mouth and ear-tragions, in 0–1 coordinates.
-      const points = face.keypoints.map(p => ({ x: p.x * cameraVideo.videoWidth, y: p.y * cameraVideo.videoHeight }));
-      return {
-        box: { x: b.originX, y: b.originY, width: b.width, height: b.height },
-        points,
-        pointRadius: 5,
-        info: `faces: ${result.detections.length}, confidence: ${(face.categories[0].score * 100).toFixed(0)}%`,
-      };
-    },
-  );
-}
+// ===== Choosing and keeping one person =====
+// The first face picked is the biggest (usually the nearest person). After that we stay
+// with whichever face is closest to where that person was, so the view doesn't jump
+// between people. If they are gone for longer than "Hold after losing", we let go.
 
-function createFaceMeshTracker() {
-  return createNeuralTracker(
-    async () => {
-      const { vision, fileset } = await loadMediaPipe();
-      return createMediaPipeTask(vision.FaceLandmarker, fileset, FACE_LANDMARKER_MODEL_URL, { numFaces: 1 });
-    },
-    result => {
-      const landmarks = result.faceLandmarks[0];
-      if (!landmarks) return { box: null, info: "no face found" };
-      const points = landmarks.map(p => ({ x: p.x * cameraVideo.videoWidth, y: p.y * cameraVideo.videoHeight }));
-      // The box around all landmarks is a tight face box.
-      const xs = points.map(p => p.x), ys = points.map(p => p.y);
-      const minX = Math.min(...xs), minY = Math.min(...ys);
-      return {
-        box: { x: minX, y: minY, width: Math.max(...xs) - minX, height: Math.max(...ys) - minY },
-        points,
-        pointRadius: 1.2,
-        info: `landmarks: ${points.length}`,
-      };
-    },
-  );
-}
+let lockedFace = null;        // the face being shown, or null when nobody is locked
+let lockedFaceLastSeen = 0;   // time (ms) the locked face was last detected
 
-// ===== Method catalogue (names and explanations shown in the side panel) =====
+function updateLockedFace(faces, now) {
+  if (lockedFace) {
+    const maximumJump = lockedFace.size * 1.5;
+    let closest = null, closestDistance = Infinity;
+    for (const face of faces) {
+      const distance = Math.hypot(face.centerX - lockedFace.centerX, face.centerY - lockedFace.centerY);
+      if (distance < closestDistance) { closest = face; closestDistance = distance; }
+    }
+    if (closest && closestDistance < maximumJump) {
+      lockedFace = closest;
+      lockedFaceLastSeen = now;
+      return;
+    }
+    if (now - lockedFaceLastSeen < settings.lostSeconds * 1000) return;  // hold on a little longer
+    lockedFace = null;
+  }
 
-const METHODS = [
-  {
-    id: "skin", label: "1. Skin colour", create: createSkinColourTracker,
-    how: "Each pixel is converted from RGB to YCbCr, which splits brightness from colour. Pixels whose colour falls in the typical skin range are marked, and the biggest connected patch is taken to be the face.",
-    pros: ["Very fast, a few lines of maths", "Works at any head angle", "Easy to understand"],
-    cons: ["Hands, arms, wood and beige walls", "Coloured or very dim lighting", "Can't tell two faces apart"],
-  },
-  {
-    id: "motion", label: "2. Motion", create: createMotionTracker,
-    how: "Each frame is subtracted from the one before. Pixels whose brightness changed a lot are marked as moving, and the box is drawn around the middle of the movement. When everything is still, the last box stays put.",
-    pros: ["Extremely cheap", "No idea of colour needed", "Good first step before a slower method"],
-    cons: ["Anything else that moves", "Loses you when you sit still", "A moving camera breaks it"],
-  },
-  {
-    id: "template", label: "3. Template", create: createTemplateTracker,
-    how: "A small greyscale snapshot of your face is stored. On each new frame the snapshot is slid around its last position, and the spot where the pixels differ least wins. The snapshot is slowly updated so it can follow gradual changes.",
-    pros: ["Follows whatever you point it at", "Smooth for slow movement", "Classic, simple computer-vision idea"],
-    cons: ["Fast movement (leaves the search area)", "Big turns or lighting changes", "Slowly drifts onto the background"],
-  },
-  {
-    id: "detector", label: "4. Face detector (AI)", create: createFaceDetectorTracker,
-    how: "MediaPipe's BlazeFace, a small neural network trained on many faces, looks at the whole picture every frame and returns a face box plus six keypoints (eyes, nose, mouth, ears). It doesn't track; it simply finds the face again each time.",
-    pros: ["Finds real faces, not just skin", "Recovers instantly after losing you", "Still fast on phones"],
-    cons: ["Needs a model download (~230 KB) and library", "Faces turned far sideways", "Black box: hard to see why it fails"],
-  },
-  {
-    id: "mesh", label: "5. Face mesh (AI)", create: createFaceMeshTracker,
-    how: "MediaPipe's Face Landmarker places 478 points over the face: outline, eyes, brows, lips, irises. This is what filters and avatar apps use. It is the heaviest method here.",
-    pros: ["Detailed shape: blinks, mouth, head tilt", "Very stable box", "Basis for expressions and AR"],
-    cons: ["Bigger download (~3.6 MB)", "Slower on older devices", "Black box, like method 4"],
-  },
-];
-
-// ===== Drawing =====
-
-/** Draws a rectangle given in video pixels onto the stage (mirrored, like a mirror). */
-function drawVideoBox(box, colour, dash = []) {
-  const scale = stageCanvas.width / cameraVideo.videoWidth;
-  stageContext.save();
-  stageContext.strokeStyle = colour;
-  stageContext.lineWidth = 3;
-  stageContext.setLineDash(dash);
-  stageContext.strokeRect(box.x * scale, box.y * scale, box.width * scale, box.height * scale);
-  stageContext.restore();
-}
-
-function drawPoints(points, radius) {
-  const scale = stageCanvas.width / cameraVideo.videoWidth;
-  stageContext.fillStyle = "rgba(255, 255, 255, 0.85)";
-  for (const point of points) {
-    stageContext.beginPath();
-    stageContext.arc(point.x * scale, point.y * scale, radius, 0, Math.PI * 2);
-    stageContext.fill();
+  if (faces.length > 0) {
+    lockedFace = faces.reduce((biggest, face) => (face.size > biggest.size ? face : biggest));
+    lockedFaceLastSeen = now;
   }
 }
 
-function drawTrail() {
-  if (centreTrail.length < 2) return;
-  const scale = stageCanvas.width / cameraVideo.videoWidth;
-  stageContext.save();
-  stageContext.lineWidth = 2;
-  for (let i = 1; i < centreTrail.length; i++) {
-    const fade = i / centreTrail.length;
-    stageContext.strokeStyle = `rgba(79, 209, 165, ${fade})`;
-    stageContext.beginPath();
-    stageContext.moveTo(centreTrail[i - 1].x * scale, centreTrail[i - 1].y * scale);
-    stageContext.lineTo(centreTrail[i].x * scale, centreTrail[i].y * scale);
-    stageContext.stroke();
-  }
-  stageContext.restore();
+// ===== Virtual camera (what part of the picture we show) =====
+// The view has a centre (camera pixels), a zoom (output pixels per camera pixel), a tilt,
+// and a brightness ("presence") used for fading. Each frame we work out where the view
+// *should* be, then move part of the way there. The "speed" settings are time constants:
+// after that many seconds the view has covered about two-thirds of the distance.
+
+const view = { centerX: 0, centerY: 0, zoom: 1, tilt: 0, presence: 0, initialised: false };
+
+/** Zoom at which the camera picture just covers the whole output. */
+function coverZoom(outputWidth, outputHeight) {
+  return Math.max(outputWidth / cameraVideo.videoWidth, outputHeight / cameraVideo.videoHeight);
 }
 
-// ===== Smoothing =====
-// Raw results jitter from frame to frame. Easing the drawn box toward each new result
-// (an "exponential moving average") trades a little lag for a lot of steadiness.
+function targetView(outputWidth, outputHeight) {
+  const minimumZoom = coverZoom(outputWidth, outputHeight);
 
-function smoothBox(rawBox) {
-  if (!rawBox) return smoothedBox;
-  const keep = Number(smoothingSlider.value);
-  if (!smoothedBox) return { ...rawBox };
+  if (!lockedFace) {
+    return {
+      centerX: cameraVideo.videoWidth / 2,
+      centerY: cameraVideo.videoHeight / 2,
+      zoom: minimumZoom,
+      tilt: 0,
+      presence: settings.idleMode === "black" ? 0 : 1,
+    };
+  }
+
+  const wantedZoom = (settings.faceSize * outputHeight) / lockedFace.size;
+  const maximumTilt = (settings.maxTilt * Math.PI) / 180;
   return {
-    x: smoothedBox.x * keep + rawBox.x * (1 - keep),
-    y: smoothedBox.y * keep + rawBox.y * (1 - keep),
-    width: smoothedBox.width * keep + rawBox.width * (1 - keep),
-    height: smoothedBox.height * keep + rawBox.height * (1 - keep),
+    centerX: lockedFace.centerX,
+    centerY: lockedFace.centerY,
+    zoom: Math.min(Math.max(wantedZoom, minimumZoom), minimumZoom * settings.scaleMax),
+    tilt: settings.rotate ? Math.max(-maximumTilt, Math.min(maximumTilt, lockedFace.tilt)) : 0,
+    presence: 1,
   };
+}
+
+/** Fraction of the remaining distance to cover this frame, for a given time constant. */
+function easingStep(secondsElapsed, timeConstant) {
+  return 1 - Math.exp(-secondsElapsed / Math.max(0.01, timeConstant));
+}
+
+function moveView(target, secondsElapsed) {
+  if (!view.initialised) {
+    Object.assign(view, target, { presence: 0, initialised: true });
+  }
+  const positionStep = easingStep(secondsElapsed, settings.positionResponse);
+  const zoomStep = easingStep(secondsElapsed, settings.zoomResponse);
+  const tiltStep = easingStep(secondsElapsed, settings.rotationResponse);
+  const fadeStep = easingStep(secondsElapsed, settings.fadeSeconds / 3);
+
+  view.centerX += (target.centerX - view.centerX) * positionStep;
+  view.centerY += (target.centerY - view.centerY) * positionStep;
+  // Zoom eases in proportion (2× → 4× feels the same as 1× → 2×).
+  view.zoom = Math.exp(Math.log(view.zoom) + (Math.log(target.zoom) - Math.log(view.zoom)) * zoomStep);
+  view.tilt += (target.tilt - view.tilt) * tiltStep;
+  view.presence += (target.presence - view.presence) * fadeStep;
+}
+
+// ===== Mask =====
+
+let maskImage = null;
+
+function loadMaskImage() {
+  maskImage = null;
+  const uploaded = localStorage.getItem(MASK_STORAGE_KEY);
+  const image = new Image();
+  image.onload = () => { maskImage = image; };
+  image.onerror = () => {
+    if (settings.maskMode === "file") console.warn("No mask.png found next to index.html; showing without a mask.");
+  };
+  image.src = uploaded || "mask.png";
+}
+
+/** Cuts the drawn picture down to the mask: only pixels under opaque mask areas stay. */
+function applyMask(outputWidth, outputHeight) {
+  if (settings.maskMode === "none") return;
+  outputContext.globalCompositeOperation = "destination-in";
+  if (settings.maskMode === "oval") {
+    outputContext.beginPath();
+    outputContext.ellipse(outputWidth / 2, outputHeight / 2, outputWidth * 0.42, outputHeight * 0.46, 0, 0, Math.PI * 2);
+    outputContext.fill();
+  } else if (maskImage) {
+    outputContext.drawImage(maskImage, 0, 0, outputWidth, outputHeight);
+  }
+  outputContext.globalCompositeOperation = "source-over";
+}
+
+// ===== Drawing the output =====
+
+function resizeOutputCanvas() {
+  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+  const width = Math.round(window.innerWidth * pixelRatio);
+  const height = Math.round(window.innerHeight * pixelRatio);
+  if (outputCanvas.width !== width || outputCanvas.height !== height) {
+    outputCanvas.width = width;
+    outputCanvas.height = height;
+  }
+}
+
+/**
+ * Turns the canvas for a sideways projector and returns the size of the upright picture.
+ * After this call, everything is drawn as if the output were upright.
+ */
+function beginRotatedOutput() {
+  const degrees = Number(settings.outputRotation);
+  const sideways = degrees === 90 || degrees === 270;
+  const width = sideways ? outputCanvas.height : outputCanvas.width;
+  const height = sideways ? outputCanvas.width : outputCanvas.height;
+
+  outputContext.setTransform(1, 0, 0, 1, 0, 0);
+  outputContext.clearRect(0, 0, outputCanvas.width, outputCanvas.height);
+  outputContext.translate(outputCanvas.width / 2, outputCanvas.height / 2);
+  outputContext.rotate((degrees * Math.PI) / 180);
+  outputContext.translate(-width / 2, -height / 2);
+  return { width, height };
+}
+
+function drawCameraThroughView(outputWidth, outputHeight) {
+  const mirrorSign = settings.mirror ? -1 : 1;
+  outputContext.save();
+  outputContext.translate(outputWidth * (0.5 + settings.offsetX), outputHeight * (0.5 + settings.offsetY));
+  // Turning by the eye-line angle levels the eyes. Mirroring flips the angle's direction.
+  outputContext.rotate(-mirrorSign * view.tilt);
+  outputContext.scale(mirrorSign * view.zoom, view.zoom);
+  outputContext.filter =
+    `brightness(${settings.brightness * view.presence}) contrast(${settings.contrast}) saturate(${settings.saturation})`;
+  outputContext.drawImage(cameraVideo, -view.centerX, -view.centerY);
+  outputContext.filter = "none";
+  outputContext.restore();
+}
+
+// ===== Camera preview in the settings panel =====
+
+let lastFaces = [];
+let lastSearchRegion = null;
+
+function drawPreview() {
+  if (!settingsPanel.classList.contains("open") || !cameraIsReady()) return;
+  const scale = previewCanvas.width / cameraVideo.videoWidth;
+  previewCanvas.height = Math.round(cameraVideo.videoHeight * scale);
+  previewContext.drawImage(cameraVideo, 0, 0, previewCanvas.width, previewCanvas.height);
+
+  // Orange dashes: the detection area. Blue: where the detector looked this frame.
+  const outline = (box, colour, dash) => {
+    previewContext.strokeStyle = colour;
+    previewContext.setLineDash(dash);
+    previewContext.strokeRect(box.x * scale, box.y * scale, box.width * scale, box.height * scale);
+    previewContext.setLineDash([]);
+  };
+  outline(detectionRegion(), "rgba(242, 180, 90, 0.9)", [4, 4]);
+  if (lastSearchRegion) outline(lastSearchRegion, "rgba(90, 160, 255, 0.8)", []);
+
+  for (const face of lastFaces) {
+    const isLocked = face === lockedFace;
+    previewContext.strokeStyle = isLocked ? "#4fd1a5" : "rgba(255, 255, 255, 0.6)";
+    previewContext.lineWidth = isLocked ? 3 : 1.5;
+    const half = (face.size / 2) * scale;
+    previewContext.strokeRect(face.centerX * scale - half, face.centerY * scale - half, half * 2, half * 2);
+  }
+  previewContext.lineWidth = 1;
 }
 
 // ===== Main loop =====
 
-/** Shrinks the current video frame and returns its pixels for the pixel-based methods. */
-function grabAnalysisFrame() {
-  analysisContext.drawImage(cameraVideo, 0, 0, ANALYSIS_WIDTH, analysisHeight);
-  const pixels = analysisContext.getImageData(0, 0, ANALYSIS_WIDTH, analysisHeight).data;
-  return { pixels, width: ANALYSIS_WIDTH, height: analysisHeight };
-}
+let lastFrameTime = performance.now();
+let lastVideoTime = -1;
+let framesPerSecond = 0;
 
-function updateFramesPerSecond(now) {
-  const instantRate = 1000 / Math.max(1, now - lastFrameTime);
-  framesPerSecond = framesPerSecond * 0.9 + instantRate * 0.1;
+function renderFrame(now) {
+  const secondsElapsed = Math.min(0.25, (now - lastFrameTime) / 1000);
+  framesPerSecond = framesPerSecond * 0.95 + (1 / Math.max(0.001, secondsElapsed)) * 0.05;
   lastFrameTime = now;
-}
 
-function renderFrame() {
-  const now = performance.now();
-  updateFramesPerSecond(now);
+  resizeOutputCanvas();
+  const { width, height } = beginRotatedOutput();
 
-  const processingStart = performance.now();
-  const result = currentTracker.track(grabAnalysisFrame());
-  const processingTime = performance.now() - processingStart;
+  if (cameraIsReady()) {
+    // Only run the detector when the camera has delivered a new frame.
+    if (faceDetector && cameraVideo.currentTime !== lastVideoTime) {
+      lastVideoTime = cameraVideo.currentTime;
+      lastSearchRegion = regionToSearch();
+      lastFaces = detectFaces(lastSearchRegion);
+      updateLockedFace(lastFaces, now);
+    }
+    moveView(targetView(width, height), secondsElapsed);
+    drawCameraThroughView(width, height);
+    applyMask(width, height);
 
-  smoothedBox = smoothBox(result.box);
-  if (result.box && smoothedBox) {
-    centreTrail.push({ x: smoothedBox.x + smoothedBox.width / 2, y: smoothedBox.y + smoothedBox.height / 2 });
-    if (centreTrail.length > TRAIL_LENGTH) centreTrail.shift();
+    previewInfo.textContent =
+      `${cameraVideo.videoWidth}×${cameraVideo.videoHeight} camera · ${framesPerSecond.toFixed(0)} fps\n` +
+      `faces seen: ${lastFaces.length} · ${lockedFace ? "locked on (green)" : "nobody locked"} · zoom ${(view.zoom / coverZoom(width, height)).toFixed(2)}×`;
   }
-
-  // Everything is drawn flipped left-to-right so the picture behaves like a mirror.
-  stageContext.save();
-  stageContext.setTransform(-1, 0, 0, 1, stageCanvas.width, 0);
-  stageContext.drawImage(cameraVideo, 0, 0, stageCanvas.width, stageCanvas.height);
-  if (showDebugCheckbox.checked && result.drawDebug) result.drawDebug();
-  if (showTrailCheckbox.checked) drawTrail();
-  if (result.points) drawPoints(result.points, result.pointRadius);
-  if (smoothedBox) drawVideoBox(smoothedBox, result.box ? "#4fd1a5" : "rgba(79, 209, 165, 0.35)");
-  stageContext.restore();
-
-  statusLine.textContent =
-    `${framesPerSecond.toFixed(0)} fps · ${processingTime.toFixed(1)} ms per frame\n${result.info}`;
-
+  drawPreview();
   requestAnimationFrame(renderFrame);
 }
 
-// ===== Camera start-up =====
+// ===== Settings panel =====
 
-async function startCamera() {
-  const startMessage = document.getElementById("startMessage");
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: "user" },
-      audio: false,
+function buildSettingsControls() {
+  const container = document.getElementById("settingsControls");
+  for (const definition of SETTING_DEFINITIONS) {
+    if (definition.group) {
+      const heading = document.createElement("h2");
+      heading.textContent = definition.group;
+      container.appendChild(heading);
+      continue;
+    }
+    container.appendChild(buildSettingRow(definition));
+  }
+}
+
+function buildSettingRow(definition) {
+  const row = document.createElement("div");
+  row.className = "setting-row";
+  const label = document.createElement("label");
+  const name = document.createElement("span");
+  name.className = "setting-name";
+  name.textContent = definition.label;
+
+  let input;
+  if (definition.type === "checkbox") {
+    input = document.createElement("input");
+    input.type = "checkbox";
+    input.checked = settings[definition.key];
+    input.addEventListener("change", () => changeSetting(definition.key, input.checked));
+    label.append(input, name);
+  } else if (definition.type === "range") {
+    input = document.createElement("input");
+    Object.assign(input, { type: "range", min: definition.min, max: definition.max, step: definition.step });
+    input.value = settings[definition.key];
+    const valueText = document.createElement("span");
+    valueText.className = "setting-value";
+    valueText.textContent = settings[definition.key];
+    input.addEventListener("input", () => {
+      valueText.textContent = input.value;
+      changeSetting(definition.key, Number(input.value));
     });
-    cameraVideo.srcObject = stream;
-    await cameraVideo.play();
-  } catch (error) {
-    startMessage.textContent = `Could not open the camera: ${error.message}`;
-    return;
+    label.append(name, input, valueText);
+  } else {
+    // "select" and "camera" are both drop-downs; the camera list is filled in later.
+    input = document.createElement("select");
+    for (const [value, text] of definition.options || [["", "Default camera"]]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      input.appendChild(option);
+    }
+    input.value = settings[definition.key];
+    input.addEventListener("change", () => changeSetting(definition.key, input.value));
+    label.append(name, input);
   }
+  input.dataset.setting = definition.key;
+  row.appendChild(label);
 
-  // Match the canvases to the camera's real shape (often 4:3, sometimes 16:9).
-  const aspect = cameraVideo.videoHeight / cameraVideo.videoWidth;
-  analysisHeight = Math.round(ANALYSIS_WIDTH * aspect);
-  analysisCanvas.width = debugCanvas.width = ANALYSIS_WIDTH;
-  analysisCanvas.height = debugCanvas.height = analysisHeight;
-  stageCanvas.width = cameraVideo.videoWidth;
-  stageCanvas.height = cameraVideo.videoHeight;
-  document.getElementById("stage").style.aspectRatio = `${cameraVideo.videoWidth} / ${cameraVideo.videoHeight}`;
-
-  document.getElementById("startOverlay").remove();
-  requestAnimationFrame(renderFrame);
+  if (definition.help) {
+    const help = document.createElement("p");
+    help.className = "setting-help";
+    help.textContent = definition.help;
+    row.appendChild(help);
+  }
+  return row;
 }
 
-// ===== Method selection and controls =====
+/** Saves a changed setting and does whatever that change needs straight away. */
+function changeSetting(key, value) {
+  settings[key] = value;
+  saveSettings();
+  if (key === "cameraId") startCamera();
+  if (key === "minConfidence" && faceDetector) faceDetector.setOptions({ minDetectionConfidence: value });
+  if (key === "maskMode") loadMaskImage();
+  if (key === "reloadHours") scheduleReload();
+}
 
-function selectMethod(method) {
-  currentTracker = method.create();
-  smoothedBox = null;
-  centreTrail = [];
+function toggleSettingsPanel() {
+  settingsPanel.classList.toggle("open");
+  updateCursorVisibility();
+  if (settingsPanel.classList.contains("open")) fillCameraList();
+}
 
-  document.querySelectorAll("#methodButtons button").forEach(button => {
-    button.classList.toggle("selected", button.dataset.methodId === method.id);
+// ===== Mask upload =====
+
+function setUpMaskUpload() {
+  const fileInput = document.getElementById("maskFileInput");
+  document.getElementById("maskUploadButton").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        localStorage.setItem(MASK_STORAGE_KEY, reader.result);
+      } catch {
+        alert("That PNG is too big to remember between restarts. It will work until the page reloads; " +
+              "for a permanent mask, save it as mask.png next to index.html.");
+      }
+      const image = new Image();
+      image.onload = () => { maskImage = image; };
+      image.src = reader.result;
+      changeSetting("maskMode", "file");
+      document.querySelector('[data-setting="maskMode"]').value = "file";
+    };
+    reader.readAsDataURL(file);
   });
-  document.getElementById("methodTitle").textContent = method.label;
-  document.getElementById("methodHow").textContent = method.how;
-  document.getElementById("methodPros").innerHTML = method.pros.map(text => `<li>${text}</li>`).join("");
-  document.getElementById("methodCons").innerHTML = method.cons.map(text => `<li>${text}</li>`).join("");
-  document.getElementById("methodHint").textContent = currentTracker.hint || "";
+  document.getElementById("maskClearButton").addEventListener("click", () => {
+    localStorage.removeItem(MASK_STORAGE_KEY);
+    loadMaskImage();
+  });
 }
 
-function buildMethodButtons() {
-  const container = document.getElementById("methodButtons");
-  for (const method of METHODS) {
-    const button = document.createElement("button");
-    button.textContent = method.label;
-    button.dataset.methodId = method.id;
-    button.addEventListener("click", () => selectMethod(method));
-    container.appendChild(button);
+// ===== Keeping the show running =====
+
+/** Asks the browser to keep the screen awake. It is released whenever the page is hidden. */
+async function keepScreenAwake() {
+  try {
+    if ("wakeLock" in navigator && document.visibilityState === "visible") {
+      await navigator.wakeLock.request("screen");
+    }
+  } catch (error) {
+    console.warn("Screen wake lock not available:", error.message);
   }
 }
 
-/** Passes clicks on the picture to methods that use them (the template tracker). */
-function handleStageClick(event) {
-  if (!currentTracker.grabAt) return;
-  const rect = stageCanvas.getBoundingClientRect();
-  const fractionX = (event.clientX - rect.left) / rect.width;
-  const fractionY = (event.clientY - rect.top) / rect.height;
-  // The picture is mirrored, so flip the x position back.
-  currentTracker.grabAt((1 - fractionX) * ANALYSIS_WIDTH, fractionY * analysisHeight);
-  smoothedBox = null;
-  centreTrail = [];
+let reloadTimer = null;
+function scheduleReload() {
+  clearTimeout(reloadTimer);
+  if (settings.reloadHours > 0) reloadTimer = setTimeout(() => location.reload(), settings.reloadHours * 3600 * 1000);
 }
 
-function resetTracker() {
-  if (currentTracker.reset) currentTracker.reset();
-  smoothedBox = null;
-  centreTrail = [];
+function toggleFullscreen() {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen().catch(() => {});
 }
 
-buildMethodButtons();
-selectMethod(METHODS[0]);
-document.getElementById("startButton").addEventListener("click", startCamera);
-document.getElementById("resetButton").addEventListener("click", resetTracker);
-stageCanvas.addEventListener("click", handleStageClick);
-smoothingSlider.addEventListener("input", () => {
-  document.getElementById("smoothingValue").textContent = Number(smoothingSlider.value).toFixed(2);
+// Hide the mouse pointer during the show; it reappears briefly when moved.
+let cursorTimer = null;
+function updateCursorVisibility() {
+  document.body.classList.remove("hide-cursor");
+  clearTimeout(cursorTimer);
+  if (!settingsPanel.classList.contains("open")) {
+    cursorTimer = setTimeout(() => document.body.classList.add("hide-cursor"), 2500);
+  }
+}
+
+// ===== Start-up =====
+
+function handleKeyDown(event) {
+  if (event.target.tagName === "INPUT" && event.target.type !== "range" && event.target.type !== "checkbox") return;
+  const key = event.key.toLowerCase();
+  if (key === "s" || key === "d") toggleSettingsPanel();
+  if (key === "f") toggleFullscreen();
+}
+
+buildSettingsControls();
+setUpMaskUpload();
+loadMaskImage();
+scheduleReload();
+updateCursorVisibility();
+
+document.addEventListener("keydown", handleKeyDown);
+document.addEventListener("mousemove", updateCursorVisibility);
+outputCanvas.addEventListener("dblclick", toggleSettingsPanel);
+document.addEventListener("visibilitychange", keepScreenAwake);
+document.getElementById("fullscreenButton").addEventListener("click", toggleFullscreen);
+document.getElementById("resetSettingsButton").addEventListener("click", () => {
+  if (!confirm("Reset all settings to their defaults?")) return;
+  localStorage.removeItem(SETTINGS_STORAGE_KEY);
+  location.reload();
 });
+
+keepScreenAwake();
+startCamera();
+loadFaceDetector();
+requestAnimationFrame(renderFrame);
 </script>
 </body>
 </html>
