@@ -12,18 +12,23 @@
 
   This replaces the OBS Studio + Face Tracker plugin setup with one web page:
     - Face finding:  Google MediaPipe face detector (BlazeFace), loaded from a CDN.
-    - Following:     each value (position, zoom, tilt) eases toward its target, which
+    - Framing:       the visitor's eyes are steered onto the sculpture's eyes (or a face
+                     size and position is used), and the view eases toward that, which
                      plays the role of the plugin's PID / low-pass settings.
-    - Mask:          mask.png next to this file, an uploaded PNG, or a built-in oval.
+    - Mask:          the sculpture's outline drawn from its 3D model (sculpture-model.js),
+                     or mask.png, an uploaded PNG, or a built-in oval.
     - Sideways projector: the whole output can be turned 90°, 180° or 270°.
 
   Gallery Mode: layout.html makes a link to this page with every setting packed in after
   "#gallery=". Opening that link applies the setup and saves it in this browser.
 
   Keys: S = settings, F = full screen, D = camera preview with detections.
-  Double-clicking the picture also opens the settings.
+  One click on the picture goes full screen; double-clicking opens the settings.
 
-  Open source under the MIT License.
+  Copyright (C) 2026 Dan Sternof Beyer / New American Public Art
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Free software under the GNU General Public License, version 3 or later: you may use,
+  change and share it, as long as what you share stays under the same license. See LICENSE.
 -->
 <html lang="en">
 <head>
@@ -128,7 +133,7 @@
 
   <p class="footer-note">
     Recognition by New American Public Art. Face detection by Google MediaPipe (Apache 2.0).<br>
-    Open source under the MIT License — see the <a href="LICENSE">LICENSE</a> file.
+    Code: <a href="LICENSE">GNU GPL v3 or later</a>. Sculpture model, mask and texts: <a href="LICENSES/CC-BY-SA-4.0.txt">CC BY-SA 4.0</a>. Share alike.
     Plan the gallery on the <a href="layout.html">3D layout page</a>; compare tracking methods on the <a href="methods.html">methods page</a>.
   </p>
 </aside>

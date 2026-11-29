@@ -17,7 +17,10 @@
   Loaded with a plain <script src>, so it also works when pages are opened from file://.
   It creates one global: window.RecognitionEngine.
 
-  Open source under the MIT License.
+  Copyright (C) 2026 Dan Sternof Beyer / New American Public Art
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Free software under the GNU General Public License, version 3 or later: you may use,
+  change and share it, as long as what you share stays under the same license. See LICENSE.
 */
 (function () {
   "use strict";
@@ -34,6 +37,12 @@
   // from this list. Where an OBS Face Tracker setting did the same job, the help says so.
 
   const SETTINGS_STORAGE_KEY = "recognition.settings.v1";
+
+  // How the sculpture appears in the projector's picture in the Scottsdale layout (a 4×4
+  // matrix, see "Sculpture outline mask" below). layout.html replaces it for each gallery.
+  const SCOTTSDALE_SCULPTURE_TO_PROJECTOR = [
+    9.934864e-16, -7.822222, 7.437513e-18, 7.412762e-18, 4.295702, 1.695711e-15, 0.2171623, 0.2164396,
+    0.9523343, 3.759301e-16, -0.9795558, -0.976296, 0.0672317, -0.1392356, 8.928111, 9.098068];
 
   const SETTING_DEFINITIONS = [
     { group: "Camera" },
@@ -106,15 +115,15 @@
             "from layout.html. Light stops at the sculpture's edge." },
     // Set by layout.html: carries the sculpture's 3D model into the projector's picture
     // (sculpture → projector, a 4×4 matrix). Not shown in the panel.
-    { key: "sculptureToProjector", type: "hidden", defaultValue: null },
+    { key: "sculptureToProjector", type: "hidden", defaultValue: SCOTTSDALE_SCULPTURE_TO_PROJECTOR },
     { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
       help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
   ];
 
   function defaultSettings() {
-    const defaults = { sculptureToProjector: SCOTTSDALE_SCULPTURE_TO_PROJECTOR };
+    const defaults = {};
     for (const definition of SETTING_DEFINITIONS) {
-      if (definition.key && definition.defaultValue !== null) defaults[definition.key] = definition.defaultValue;
+      if (definition.key) defaults[definition.key] = definition.defaultValue;
     }
     return defaults;
   }
@@ -179,11 +188,6 @@
   // picture with one 4×4 matrix and filled in white. The result is the sculpture's exact
   // silhouette as the projector sees it, used as the mask.
 
-  // The Scottsdale layout's matrix, so the outline works before layout.html has been used.
-  const SCOTTSDALE_SCULPTURE_TO_PROJECTOR = [
-    9.934864e-16, -7.822222, 7.437513e-18, 7.412762e-18, 4.295702, 1.695711e-15, 0.2171623, 0.2164396,
-    0.9523343, 3.759301e-16, -0.9795558, -0.976296, 0.0672317, -0.1392356, 8.928111, 9.098068];
-
   let sculpturePositionsCache = null;
 
   /** All sculpture triangle corners as x, y, z (metres, centred on the sculpture). */
@@ -221,19 +225,26 @@
     const degrees = Number(settings.outputRotation);
     const turn = (degrees * Math.PI) / 180;
     const sideways = degrees === 90 || degrees === 270;
-    const nativeWidth = sideways ? uprightHeight : uprightWidth;
-    const nativeHeight = sideways ? uprightWidth : uprightHeight;
-    const cos = Math.cos(turn), sin = Math.sin(turn);
-    const m = matrix;   // column-major, like three.js Matrix4.elements
+    const projectorWidth = sideways ? uprightHeight : uprightWidth;
+    const projectorHeight = sideways ? uprightWidth : uprightHeight;
+    const cosTurn = Math.cos(turn), sinTurn = Math.sin(turn);
 
-    /** Sculpture point → position in the upright picture, or null if behind the projector. */
+    /**
+     * Sculpture point → position in the upright picture, or null if behind the projector.
+     * The matrix is stored column by column (like three.js), so matrix[12..14] is the
+     * translation. Dividing by the fourth coordinate gives perspective.
+     */
     function toPicture(x, y, z) {
-      const w = m[3] * x + m[7] * y + m[11] * z + m[15];
-      if (w <= 0) return null;
-      const ndcX = (m[0] * x + m[4] * y + m[8] * z + m[12]) / w;
-      const ndcY = (m[1] * x + m[5] * y + m[9] * z + m[13]) / w;
-      const nativeX = (ndcX * nativeWidth) / 2, nativeY = (-ndcY * nativeHeight) / 2;   // from the centre, y down
-      return [nativeX * cos + nativeY * sin + uprightWidth / 2, -nativeX * sin + nativeY * cos + uprightHeight / 2];
+      const depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
+      if (depth <= 0) return null;
+      // −1…1 across the projector's picture, y up.
+      const acrossX = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;
+      const acrossY = (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / depth;
+      // Pixels from the picture's centre, y down like a canvas.
+      const projectorX = (acrossX * projectorWidth) / 2, projectorY = (-acrossY * projectorHeight) / 2;
+      // Undo "Turn output" to land in the upright picture.
+      return [projectorX * cosTurn + projectorY * sinTurn + uprightWidth / 2,
+              -projectorX * sinTurn + projectorY * cosTurn + uprightHeight / 2];
     }
 
     // One path with every triangle wound the same way, so overlapping triangles add up
@@ -515,6 +526,7 @@
       return Math.max(outputWidth / video.videoWidth, outputHeight / video.videoHeight);
     }
 
+    /** Where the view should be now: the whole room when nobody is locked, else framed on them. */
     function targetView(outputWidth, outputHeight) {
       const minimumZoom = coverZoom(outputWidth, outputHeight);
       if (!lockedFace) {

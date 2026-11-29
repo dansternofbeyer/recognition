@@ -114,12 +114,30 @@ template matching, face detector, face mesh), from when this version was being e
 MediaPipe and its model download from a CDN when the page starts. After that Chrome usually
 caches them, but a gallery without internet is not guaranteed to work yet.
 
+## License
+
+Recognition is shared so others can learn from it and build on it, **as long as what they
+share stays open in the same way** (share-alike).
+
+| What | License | File |
+|------|---------|------|
+| Code: `*.html`, `recognition-engine.js`, `tools/`, `Start Recognition.command` | [GNU GPL v3 or later](https://www.gnu.org/licenses/gpl-3.0.html) | `LICENSE` |
+| Sculpture design, CAD files (`Tech & 3D Models/`), `sculpture-model.js`, `mask.png`, texts and docs | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) | `LICENSES/CC-BY-SA-4.0.txt` |
+
+Copyright © 2026 Dan Sternof Beyer / New American Public Art.
+
+Why two licenses: Creative Commons recommends against CC licenses for software, and the GPL
+is the share-alike license made for code. CC BY-SA 4.0 is officially one-way compatible with
+GPL v3, so the two fit together. Credit "Recognition by New American Public Art" when you
+use or adapt any of it.
+
+Outside libraries keep their own licenses (listed below); they're loaded from CDNs, not copied here.
+
 ## Credits
 
 - Recognition: New American Public Art (Dan Sternof Beyer, Bevan Weissman, Greg MacGlashing),
   with Wonderspaces, Scottsdale Arts and Canal Convergence.
 - Original OBS Face Tracker plugin: Norihiro Kamae.
-- Code in this folder: MIT License, see `LICENSE`. The sculpture design and CAD files belong to New American Public Art.
 - [three.js](https://threejs.org) `0.160.0` (MIT), loaded from jsDelivr, for the 3D layout page.
 - [MediaPipe Tasks Vision](https://github.com/google-ai-edge/mediapipe) `0.10.14` and its face
   detector model: Apache License 2.0, by Google. Loaded from jsDelivr and Google Cloud Storage,

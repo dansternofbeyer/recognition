@@ -64,7 +64,14 @@ webcam, projector or the real mask PNG.
 - `Start Recognition.command`: opens Chrome in kiosk mode with its own profile and
   `--use-fake-ui-for-media-stream` (auto camera permission, needed because Chrome doesn't keep
   camera permission for file:// pages).
-- `README.md`, `LICENSE` (MIT).
+- `README.md`; `LICENSE` (GPL-3.0 text); `LICENSES/CC-BY-SA-4.0.txt`.
+
+## License (overrides the shared MIT rule in ../AGENTS.md)
+The owner chose share-alike for this project:
+- Code (HTML/JS/Python/shell) is GPL-3.0-or-later. Each code file's header carries a copyright
+  line and `SPDX-License-Identifier: GPL-3.0-or-later`; keep that in new files.
+- Non-code (CAD files, `sculpture-model.js` mesh, `mask.png`, docs) is CC BY-SA 4.0.
+- Page footers state both. Don't add dependencies whose licenses are incompatible with GPL v3.
 
 ## How to run
 Double-click `Start Recognition.command`, or open `index.html` in Chrome. For testing in the

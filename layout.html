@@ -12,8 +12,8 @@
     - Check what the webcam sees and how big a visitor's face will be in its picture.
     - Project the live webcam onto the virtual sculpture, face-tracked exactly like the
       show (same code, recognition-engine.js, and the same saved settings as index.html).
-    - Make a mask PNG that exactly matches the sculpture's outline as the projector
-      sees it, for index.html to use.
+    - Mask the light to the sculpture's exact outline, as the projector sees it.
+    - Hand the whole setup to the show with one Gallery Mode link.
 
   The default layout is the one in the Scottsdale 2025 CAD file (Recognition_YBF v3.step).
 
@@ -23,7 +23,10 @@
   picture, and am I the nearest surface in that direction? If so, it is lit by the
   matching pixel of the projected image.
 
-  Open source under the MIT License.
+  Copyright (C) 2026 Dan Sternof Beyer / New American Public Art
+  SPDX-License-Identifier: GPL-3.0-or-later
+  Free software under the GNU General Public License, version 3 or later: you may use,
+  change and share it, as long as what you share stays under the same license. See LICENSE.
 -->
 <html lang="en">
 <head>
@@ -170,8 +173,8 @@
   </div>
 
   <p class="footer-note">
-    Recognition by New American Public Art. 3D rendering with three.js (MIT).<br>
-    Open source under the MIT License — see the <a href="LICENSE">LICENSE</a> file.
+    Recognition by New American Public Art. 3D rendering with three.js (MIT license).<br>
+    Code: <a href="LICENSE">GNU GPL v3 or later</a>. Sculpture model, mask and texts: <a href="LICENSES/CC-BY-SA-4.0.txt">CC BY-SA 4.0</a>. Share alike.
     Back to the <a href="index.html">installation page</a>.
   </p>
 </aside>
@@ -187,13 +190,24 @@ const FEET = 0.3048;
 const DEGREES = Math.PI / 180;
 const LAYOUT_STORAGE_KEY = "recognition.layout.v1";
 
-// Render layers decide which camera sees what.
+// Render layers decide which camera sees what. Layer 0 is the default for everything else.
 const LAYER_SOLID = 1;       // things that catch and block projector light
-const LAYER_SCULPTURE = 2;   // the sculpture alone, for making the mask
-const LAYER_HELPERS = 3;     // frustum lines and other guides, main view only
+const LAYER_HELPERS = 2;     // frustum lines and other guides, main view only
 
 const SCULPTURE = window.RECOGNITION_SCULPTURE;
 const VISITOR_FACE_HEIGHT = 0.22;   // chin to hairline, metres, for face-size estimates
+
+/**
+ * Webcam specs give the field of view across the diagonal; this page uses the horizontal
+ * one. For a 16:9 picture: tan(horizontal / 2) = tan(diagonal / 2) × 16 / √(16² + 9²).
+ */
+function horizontalFromDiagonal(diagonalDegrees) {
+  const half = (diagonalDegrees / 2) * DEGREES;
+  return Math.round(2 * Math.atan(Math.tan(half) * 16 / Math.hypot(16, 9)) / DEGREES * 10) / 10;
+}
+
+// The Logitech MX Brio's field of view can be set to 90°, 78° or 65° diagonal (in Logi Options+).
+const MX_BRIO_DIAGONALS = [90, 78, 65];
 
 // ===== Layout (everything the user can change) =====
 // Positions are in metres, angles in degrees. Yaw 0 faces the sculpture (−Z).
@@ -211,14 +225,14 @@ function defaultLayout() {
                  throwRatio: 2.2, lensShift: 0, aspect: "16:9", softwareTurn: "90",
                  brightness: 1.2, showStand: true },
     webcam: { x: 0.0, y: 1.77, z: 3.03, yaw: 180, pitch: 0, roll: 0,
-              fieldOfView: 82.1, ringDiameter: 0.56, ringBrightness: 0.6 },   // MX Brio at 90° diagonal
+              fieldOfView: horizontalFromDiagonal(90), ringDiameter: 0.56, ringBrightness: 0.6 },
     visitor: { x: 0.0, z: 4.6, height: 1.75, yaw: 0 },
     room: { width: 12, depth: 16, height: 7.5, centreZ: 1, showWalls: true, roomLight: 0.45 },
-    projection: { content: "tracked", mirror: true },
+    projection: { content: "tracked" },
   };
 }
 
-let layout = loadLayout();
+const layout = loadLayout();
 
 function loadLayout() {
   const defaults = defaultLayout();
@@ -240,7 +254,7 @@ function saveLayout() {
 // ===== Renderer, scene and main camera =====
 
 const viewport = document.getElementById("viewport");
-const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
+const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 viewport.appendChild(renderer.domElement);
 
@@ -249,7 +263,7 @@ scene.background = new THREE.Color(0x0b0d10);
 
 const mainCamera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
 mainCamera.position.set(10, 6, 12);
-[0, LAYER_SOLID, LAYER_SCULPTURE, LAYER_HELPERS].forEach(layer => mainCamera.layers.enable(layer));
+[0, LAYER_SOLID, LAYER_HELPERS].forEach(layer => mainCamera.layers.enable(layer));
 
 const orbitControls = new OrbitControls(mainCamera, renderer.domElement);
 orbitControls.target.set(0, 2.5, 0);
@@ -371,15 +385,13 @@ function createReceiverMaterial(colour, side = THREE.DoubleSide) {
   });
 }
 
-/** Puts a mesh (and its children) on the layers that catch and block projector light. */
-function makeSolid(object, alsoSculptureLayer = false) {
-  object.traverse(child => {
-    child.layers.set(LAYER_SOLID);
-    if (alsoSculptureLayer) child.layers.enable(LAYER_SCULPTURE);
-  });
+/** Puts an object (and its children) on the layer that catches and blocks projector light. */
+function makeSolid(object) {
+  object.traverse(child => child.layers.set(LAYER_SOLID));
   return object;
 }
 
+/** Puts an object on the guides layer: seen in the main view, not by the projector or webcam. */
 function makeHelper(object) {
   object.traverse(child => child.layers.set(LAYER_HELPERS));
   return object;
@@ -399,7 +411,7 @@ function buildSculptureGeometry() {
 }
 
 const sculptureGroup = new THREE.Group();
-sculptureGroup.add(makeSolid(new THREE.Mesh(buildSculptureGeometry(), createReceiverMaterial(0xe9e7e2)), true));
+sculptureGroup.add(makeSolid(new THREE.Mesh(buildSculptureGeometry(), createReceiverMaterial(0xe9e7e2))));
 sculptureGroup.userData.layoutKey = "sculpture";
 scene.add(sculptureGroup);
 
@@ -425,12 +437,11 @@ projectorGroup.userData.layoutKey = "projector";
 }
 const projectorCamera = new THREE.PerspectiveCamera();
 projectorCamera.layers.enable(LAYER_SOLID);
-projectorCamera.layers.enable(LAYER_SCULPTURE);
 projectorGroup.add(projectorCamera);
 scene.add(projectorGroup);
 
-const projectorStand = makeSolid(new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), createReceiverMaterial(0x2a2d31)));
-projectorStand.layers.set(0);   // the stand never blocks its own projector
+// Not "solid": the stand sits under the lens and must never block its own projector.
+const projectorStand = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), createReceiverMaterial(0x2a2d31));
 scene.add(projectorStand);
 
 const projectorFrustumLines = makeHelper(new THREE.LineSegments(new THREE.BufferGeometry(),
@@ -450,7 +461,7 @@ const ringLightMesh = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 12, 64),
   webcamGroup.add(makeSolid(webcamBody), webcamLens, makeSolid(ringLightMesh));
 }
 const webcamCamera = new THREE.PerspectiveCamera(50, 16 / 9, 0.05, 100);
-[0, LAYER_SOLID, LAYER_SCULPTURE].forEach(layer => webcamCamera.layers.enable(layer));
+[0, LAYER_SOLID].forEach(layer => webcamCamera.layers.enable(layer));
 webcamGroup.add(webcamCamera);
 const webcamFrustumLines = makeHelper(new THREE.LineSegments(new THREE.BufferGeometry(),
   new THREE.LineBasicMaterial({ color: 0x5aa0ff, transparent: true, opacity: 0.6 })));
@@ -603,30 +614,43 @@ function updateRoom() {
   [backWall, leftWall, rightWall].forEach(wall => { wall.visible = showWalls; });
 }
 
+// ===== Projector picture maths =====
+
+/** Lens × position of the projector: turns a world point into projector-picture coordinates. */
+function projectorViewProjection() {
+  projectorCamera.updateMatrixWorld();
+  const view = new THREE.Matrix4().copy(projectorCamera.matrixWorld).invert();
+  return new THREE.Matrix4().multiplyMatrices(projectorCamera.projectionMatrix, view);
+}
+
+/**
+ * Size of the upright picture for a projector picture of the given size: "Turn output"
+ * of 90° or 270° swaps width and height (the picture is drawn upright, then turned).
+ */
+function uprightSize(projectorWidth, projectorHeight) {
+  const sideways = ["90", "270"].includes(layout.projector.softwareTurn);
+  return sideways ? { width: projectorHeight, height: projectorWidth } : { width: projectorWidth, height: projectorHeight };
+}
+
 // ===== Eye targets =====
 // Where the sculpture's eyes appear in the projector's upright picture (0–1 fractions,
 // 0,0 = top left). The installation steers the visitor's eyes onto these two points.
 
 function eyeTargetsFromLayout() {
-  projectorCamera.updateMatrixWorld();
-  const viewProjection = new THREE.Matrix4().multiplyMatrices(
-    projectorCamera.projectionMatrix, new THREE.Matrix4().copy(projectorCamera.matrixWorld).invert());
-  const degrees = Number(layout.projector.softwareTurn);
-  const turn = degrees * DEGREES;
-  const sideways = degrees === 90 || degrees === 270;
-  const nativeWidth = aspectRatio(), nativeHeight = 1;
-  const uprightWidth = sideways ? nativeHeight : nativeWidth;
-  const uprightHeight = sideways ? nativeWidth : nativeHeight;
+  const viewProjection = projectorViewProjection();
+  const turn = Number(layout.projector.softwareTurn) * DEGREES;
+  const projectorWidth = aspectRatio(), projectorHeight = 1;
+  const upright = uprightSize(projectorWidth, projectorHeight);
 
   return layout.sculpture.eyes.map(local => {
     const onScreen = sculptureGroup.localToWorld(new THREE.Vector3(...local)).applyMatrix4(viewProjection);
     // Projector picture position from its centre, with y pointing down like a canvas.
-    const x = (onScreen.x * nativeWidth) / 2, y = (-onScreen.y * nativeHeight) / 2;
+    const x = (onScreen.x * projectorWidth) / 2, y = (-onScreen.y * projectorHeight) / 2;
     // Undo "Turn output" to get the position in the upright picture.
     const uprightX = x * Math.cos(turn) + y * Math.sin(turn);
     const uprightY = -x * Math.sin(turn) + y * Math.cos(turn);
-    return { x: uprightX / uprightWidth + 0.5, y: uprightY / uprightHeight + 0.5 };
-  }).sort((a, b) => a.x - b.x);
+    return { x: uprightX / upright.width + 0.5, y: uprightY / upright.height + 0.5 };
+  }).sort((a, b) => a.x - b.x);   // left eye target first
 }
 
 /**
@@ -634,11 +658,8 @@ function eyeTargetsFromLayout() {
  * projector lens × projector position × sculpture position, as 16 numbers.
  */
 function sculptureToProjectorMatrix() {
-  projectorCamera.updateMatrixWorld();
   sculptureGroup.updateMatrixWorld();
-  const matrix = new THREE.Matrix4()
-    .multiplyMatrices(projectorCamera.projectionMatrix, new THREE.Matrix4().copy(projectorCamera.matrixWorld).invert())
-    .multiply(sculptureGroup.matrixWorld);
+  const matrix = projectorViewProjection().multiply(sculptureGroup.matrixWorld);
   return matrix.elements.map(value => Number(value.toPrecision(7)));
 }
 
@@ -655,7 +676,8 @@ function updateShowSettingsFromLayout() {
     outputRotation: layout.projector.softwareTurn,
     sculptureToProjector: sculptureToProjectorMatrix(),
   };
-  if (JSON.stringify(fromLayout) !== JSON.stringify(Object.fromEntries(Object.keys(fromLayout).map(k => [k, trackingSettings[k]])))) {
+  const changed = Object.keys(fromLayout).some(key => JSON.stringify(fromLayout[key]) !== JSON.stringify(trackingSettings[key]));
+  if (changed) {
     Object.assign(trackingSettings, fromLayout);
     RecognitionEngine.saveSettings(trackingSettings);
   }
@@ -745,7 +767,7 @@ function drawWebcamCover(context, width, height) {
   const scale = Math.max(width / webcamVideo.videoWidth, height / webcamVideo.videoHeight);
   context.save();
   context.translate(width / 2, height / 2);
-  context.scale(layout.projection.mirror ? -scale : scale, scale);
+  context.scale(trackingSettings.mirror ? -scale : scale, scale);
   context.drawImage(webcamVideo, -webcamVideo.videoWidth / 2, -webcamVideo.videoHeight / 2);
   context.restore();
 }
@@ -792,9 +814,7 @@ function applyShowMask(context, width, height) {
 function drawProjectedPicture() {
   resizeContentCanvas();
   const degrees = Number(layout.projector.softwareTurn);
-  const sideways = degrees === 90 || degrees === 270;
-  const uprightWidth = sideways ? contentCanvas.height : contentCanvas.width;
-  const uprightHeight = sideways ? contentCanvas.width : contentCanvas.height;
+  const { width: uprightWidth, height: uprightHeight } = uprightSize(contentCanvas.width, contentCanvas.height);
 
   const context = contentContext;
   context.setTransform(1, 0, 0, 1, 0, 0);
@@ -816,12 +836,8 @@ function drawProjectedPicture() {
 
 // ===== Rendering =====
 
-const projectorViewMatrix = new THREE.Matrix4();
-
 function updateProjectorUniforms() {
-  projectorCamera.updateMatrixWorld();
-  projectorViewMatrix.copy(projectorCamera.matrixWorld).invert();
-  lightingUniforms.projectorViewProjection.value.multiplyMatrices(projectorCamera.projectionMatrix, projectorViewMatrix);
+  lightingUniforms.projectorViewProjection.value.copy(projectorViewProjection());
   lightingUniforms.projectorPosition.value.setFromMatrixPosition(projectorCamera.matrixWorld);
   lightingUniforms.ringLightPosition.value.setFromMatrixPosition(webcamGroup.matrixWorld);
 }
@@ -948,7 +964,7 @@ function setTransformMode(mode) {
   configureTransformAxes();
 }
 
-/** Click (without dragging) on an object to select it. */
+// ----- Picking the sculpture's eyes with two clicks -----
 let eyesStillToPick = 0;   // 2 → waiting for two clicks on the sculpture's eyes
 const pickedEyes = [];
 
@@ -976,9 +992,10 @@ function pickEyeAt(hit) {
   return true;
 }
 
+/** Click (without dragging) on an object to select it, or on an eye while picking eyes. */
 function setUpClickToSelect() {
   const raycaster = new THREE.Raycaster();
-  [LAYER_SOLID, LAYER_SCULPTURE].forEach(layer => raycaster.layers.enable(layer));
+  raycaster.layers.enable(LAYER_SOLID);
   let pointerDownAt = null;
   renderer.domElement.addEventListener("pointerdown", event => { pointerDownAt = [event.clientX, event.clientY]; });
   renderer.domElement.addEventListener("pointerup", event => {
@@ -1050,7 +1067,6 @@ const PROJECTION_FIELDS = [
   { key: "content", label: "Picture", kind: "select",
     options: [["tracked", "Live webcam, face-tracked (like the show)"], ["camera", "Live webcam, whole picture"],
               ["grid", "Test grid (check TOP)"], ["white", "Plain white"]] },
-  { key: "mirror", label: "Mirror webcam", kind: "checkbox" },
 ];
 
 // Taken from the shared settings list, so labels and limits match index.html exactly.
@@ -1075,15 +1091,18 @@ const ROOM_FIELDS = [
 
 function lengthUnit() { return layout.units === "ft" ? FEET : 1; }
 
-/** Builds one row of the panel and keeps it in step with layout[section][field.key]. */
-function buildField(section, field, container) {
+/**
+ * Builds one row of the panel and keeps it in step with values[field.key]. `values` is a
+ * layout section (e.g. layout.projector) or the show's settings (trackingSettings).
+ * Changes call field.onChange, or layoutChanged() if it has none.
+ */
+function buildField(values, field, container) {
   const row = document.createElement("div");
   row.className = "field";
   const name = document.createElement("span");
   name.className = "name";
   name.textContent = field.label;
   row.appendChild(name);
-  const values = layout[section];
   const changed = field.onChange || layoutChanged;
   let input;
 
@@ -1142,42 +1161,40 @@ function buildSelectedFields() {
   document.getElementById("selectedTitle").textContent = OBJECT_NAMES[selectedKey];
   const container = document.getElementById("selectedFields");
   container.innerHTML = "";
-  OBJECT_FIELDS[selectedKey].forEach(field => buildField(selectedKey, field, container));
+  OBJECT_FIELDS[selectedKey].forEach(field => buildField(layout[selectedKey], field, container));
   buildSelectedActions();
+}
+
+/** Empties a panel section and fills it with fields for one settings object. */
+function fillPanelSection(elementId, values, fields) {
+  const container = document.getElementById(elementId);
+  container.innerHTML = "";
+  fields.forEach(field => buildField(values, field, container));
 }
 
 function buildAllPanels() {
   buildSelectedFields();
-  const projection = document.getElementById("projectionFields");
-  projection.innerHTML = "";
-  PROJECTION_FIELDS.forEach(field => buildField("projection", field, projection));
-  const tracking = document.getElementById("trackingFields");
-  tracking.innerHTML = "";
-  trackingFields().forEach(field => buildField("__tracking", field, tracking));
-  const mask = document.getElementById("maskFields");
-  mask.innerHTML = "";
-  const maskDefinition = RecognitionEngine.SETTING_DEFINITIONS.find(d => d.key === "maskMode");
-  buildField("__tracking", { ...maskDefinition, kind: "select", help: null,
-    onChange: () => { RecognitionEngine.saveSettings(trackingSettings); outlineForPicture = null; } }, mask);
-  const room = document.getElementById("roomFields");
-  room.innerHTML = "";
-  buildUnitsField(room);
-  ROOM_FIELDS.forEach(field => buildField("room", field, room));
+  fillPanelSection("projectionFields", layout.projection, PROJECTION_FIELDS);
+  fillPanelSection("trackingFields", trackingSettings, trackingFields());
+  fillPanelSection("maskFields", trackingSettings, [maskField()]);
+  fillPanelSection("roomFields", layout, [UNITS_FIELD]);
+  ROOM_FIELDS.forEach(field => buildField(layout.room, field, document.getElementById("roomFields")));
 }
 
-function buildUnitsField(container) {
-  buildField("__root", { key: "units", label: "Units", kind: "select", options: [["ft", "feet"], ["m", "metres"]] }, container);
-  const select = container.lastElementChild.querySelector("select");
-  select.addEventListener("change", () => buildAllPanels());
+/** The show's Mask setting, shown in this page's Mask section. */
+function maskField() {
+  const definition = RecognitionEngine.SETTING_DEFINITIONS.find(d => d.key === "maskMode");
+  return { ...definition, kind: "select", help: null,
+           onChange: () => { RecognitionEngine.saveSettings(trackingSettings); outlineForPicture = null; } };
 }
+
+// Switching units redraws every panel so the numbers and unit labels change.
+const UNITS_FIELD = { key: "units", label: "Units", kind: "select", options: [["ft", "feet"], ["m", "metres"]],
+                      onChange: () => { saveLayout(); buildAllPanels(); updateMeasurements(); } };
 
 function refreshFieldValues() {
   document.querySelectorAll(".layout-field").forEach(input => input.refresh());
 }
-
-// The units setting lives at the top level of the layout; give buildField a view of it.
-Object.defineProperty(layout, "__root", { get: () => layout, enumerable: false, configurable: true });
-Object.defineProperty(layout, "__tracking", { get: () => trackingSettings, enumerable: false, configurable: true });
 
 // ===== Panel: actions for the selected object =====
 
@@ -1196,10 +1213,8 @@ function buildSelectedActions() {
   }
   if (selectedKey === "webcam") {
     addButton("Aim at visitor's face", () => aimAt(layout.webcam, visitorFacePosition()));
-    // Logitech MX Brio: field of view selectable in Logi Options+ as 90°, 78° or 65° diagonal.
-    // Converted to horizontal for a 16:9 picture.
-    for (const [diagonal, horizontalDegrees] of [[90, 82.1], [78, 70.4], [65, 58.1]]) {
-      addButton(`MX Brio ${diagonal}°`, () => { layout.webcam.fieldOfView = horizontalDegrees; });
+    for (const diagonal of MX_BRIO_DIAGONALS) {
+      addButton(`MX Brio ${diagonal}°`, () => { layout.webcam.fieldOfView = horizontalFromDiagonal(diagonal); });
     }
   }
   if (selectedKey === "sculpture") {
@@ -1247,7 +1262,7 @@ function updateMeasurements() {
   const [shownWidth, shownHeight] = onItsSide ? [pictureTall, pictureWide] : [pictureWide, pictureTall];
   const sculptureBottom = layout.sculpture.y - SCULPTURE.halfSize[1];
 
-  // How big the visitor's face is in a 1080p webcam picture.
+  // How big the visitor's face is in the webcam picture, at the chosen resolution.
   const face = visitorFacePosition();
   const webcamDistance = face.distanceTo(webcamGroup.position);
   const pictureHeightAtFace = 2 * webcamDistance * Math.tan((webcamVerticalFieldOfView() / 2) * DEGREES);
@@ -1267,6 +1282,7 @@ function updateMeasurements() {
   ];
   let warnings = "";
   if (!faceInView) warnings += "\n⚠ The visitor's face is outside the webcam's view.";
+  // The detector needs a face of roughly 40 px in a 1080p picture (the same share of a 4K one).
   if (facePixels < 40 * cameraRows / 1080) warnings += "\n⚠ Face is small for the detector; move the camera closer or narrow its view.";
   if (shownHeight < SCULPTURE.halfSize[1] * 2) warnings += "\n⚠ The picture is shorter than the sculpture.";
   const targets = [trackingSettings.eyeTargetLeftX, trackingSettings.eyeTargetLeftY,
@@ -1287,11 +1303,10 @@ function updateMeasurements() {
 
 /** Saves the current mask as a full-resolution mask.png (a backup for index.html or OBS). */
 function downloadCurrentMask() {
-  const sideways = ["90", "270"].includes(layout.projector.softwareTurn);
-  const nativeWidth = 1920, nativeHeight = Math.round(1920 / aspectRatio());
+  const upright = uprightSize(1920, Math.round(1920 / aspectRatio()));
   const canvas = document.createElement("canvas");
-  canvas.width = sideways ? nativeHeight : nativeWidth;
-  canvas.height = sideways ? nativeWidth : nativeHeight;
+  canvas.width = upright.width;
+  canvas.height = upright.height;
   const context = canvas.getContext("2d");
   if (trackingSettings.maskMode === "sculpture") {
     // Drawn at full resolution rather than reusing the smaller on-screen copy.
@@ -1402,8 +1417,9 @@ function updateTrackingPanel() {
   const status = document.getElementById("trackingStatus");
   if (tracker.videoReady) {
     tracker.drawPreview(document.getElementById("trackingPreview"));
+    const upright = uprightSize(contentCanvas.width, contentCanvas.height);
     status.textContent = trackingStatus ||
-      (layout.projection.content === "tracked" ? tracker.describe(contentCanvas.height, contentCanvas.width)
+      (layout.projection.content === "tracked" ? tracker.describe(upright.width, upright.height)
                                                : "Choose 'face-tracked' under What the projector shows.");
   } else {
     status.textContent = trackingStatus;

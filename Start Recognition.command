@@ -4,6 +4,9 @@
 # Double-click this file in Finder, or add it to Login Items so it starts with the computer.
 # Quit with Cmd+Q.
 #
+# Copyright (C) 2026 Dan Sternof Beyer / New American Public Art
+# SPDX-License-Identifier: GPL-3.0-or-later (see LICENSE)
+#
 # What it opens:
 #   - If gallery-link.txt sits next to this file, the Gallery Mode link inside it
 #     (made with "Save gallery-link.txt" in layout.html). That link carries the gallery's
