@@ -114,7 +114,9 @@ The side panel is in sections you can open and close (it remembers which); *Hide
   and follows the layout as you move things, so the light stops at the sculpture's edge. The
   show draws the same outline itself from the layout. *Download mask.png* saves it as a file
   if you need a backup (e.g. for OBS).
-- *Save layout file* / *Open layout file* keep a layout per gallery as a small `.json` file.
+- *Settings → Export settings (.txt)* / *Load settings…* keep a layout per gallery (with the show's settings and
+  the 3D view) as a small text file. Older `recognition-layout.json` files still load. index.html has the same
+  buttons for the show's settings alone.
 
 The face mesh in `sculpture-model.js` is generated from the STEP file by `tools/step_to_js.py`:
 

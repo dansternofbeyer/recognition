@@ -77,16 +77,34 @@
   #settingsPanel.open { display: block; }
   #settingsPanel h1 { font-size: 17px; margin: 0 0 2px; }
   #settingsPanel .subtitle { color: #8a949e; margin: 0 0 10px; }
-  /* Collapsible sections: click the heading to open or close. */
-  details.section { border-top: 1px solid #2a323c; padding: 4px 0 8px; }
-  details.section > summary {
-    cursor: pointer; list-style: none; user-select: none;
-    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: #4fd1a5;
-    padding: 8px 0 6px;
-  }
+  /* ----- Control sections (collapsible, tinted, with tooltips; see the control-panels skill) ----- */
+  [hidden] { display: none !important; }
+  details.section { --hue: 160; margin: 8px 0; padding: 2px 8px 6px; border-radius: 8px;
+    background: hsla(var(--hue), 60%, 60%, 0.07); border: 1px solid hsla(var(--hue), 55%, 65%, 0.22); }
+  details.section > summary { position: relative; cursor: pointer; list-style: none; user-select: none;
+    display: flex; align-items: center; gap: 6px; padding: 6px 0;
+    color: #8a949e; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
   details.section > summary::-webkit-details-marker { display: none; }
-  details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
+  details.section > summary::before { content: "▸"; color: hsl(var(--hue), 60%, 72%); display: inline-block;
+    transition: transform 0.15s; }
   details.section[open] > summary::before { transform: rotate(90deg); }
+  details.section > summary:hover { color: #e6e9ec; }
+  .summary-title { flex: 1; }
+  .tip { flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1px solid #2a323c;
+    font-size: 11px; line-height: 15px; text-align: center; color: #8a949e; cursor: help; text-transform: none; }
+  .tip:hover, .tip:focus { color: #e6e9ec; border-color: #4fd1a5; outline: none; }
+  .tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; right: 0; top: 100%;
+    z-index: 4; padding: 6px 8px; border-radius: 6px; background: #0b1013; border: 1px solid #4fd1a5;
+    color: #e6e9ec; font-size: 12px; font-weight: 400; line-height: 1.4; letter-spacing: normal; text-align: left;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+  /* "How … works" panel under a drop-down whose choices work differently. */
+  details.explain { margin: 4px 0 8px; padding: 0 8px; border-radius: 6px; background: rgba(79, 209, 165, 0.06);
+    border: 1px solid rgba(79, 209, 165, 0.18); font-size: 12px; }
+  details.explain > summary { cursor: pointer; padding: 4px 0; color: #4fd1a5; }
+  details.explain > div { padding: 0 0 6px; line-height: 1.45; }
+  details.explain p { margin: 4px 0; }
+  .section-tools { margin: 4px 0 2px; }
+  .section-tools button { padding: 4px 8px; font-size: 12px; }
   .setting-row { margin: 8px 0; }
   /* Settings the current framing mode doesn't use: greyed out and locked. */
   .setting-row.not-in-use { opacity: 0.4; }
@@ -118,18 +136,22 @@
   <h1>Recognition — settings</h1>
   <p class="subtitle">S: show/hide · F: full screen · D: camera preview. Changes save automatically.
     Click a heading to open or close it.</p>
+  <div class="button-row section-tools">
+    <button id="sectionsExpandButton">Expand all</button>
+    <button id="sectionsCollapseButton">Collapse all</button>
+  </div>
 
-  <details class="section" data-section="Camera preview" open>
-    <summary>Camera preview</summary>
+  <details class="section" id="section-camera-preview" data-section="Camera preview" style="--hue: 180" open>
+    <summary data-tip="Show the camera picture with the faces found and live tracking numbers.">Camera preview</summary>
     <canvas id="previewCanvas" width="320" height="180"></canvas>
     <div id="previewInfo"></div>
   </details>
 
-  <!-- One collapsible section per settings group, built from SETTING_DEFINITIONS. -->
+  <!-- One collapsible section per settings group, built from SETTING_DEFINITIONS (hues 210–30). -->
   <div id="settingsControls"></div>
 
-  <details class="section" data-section="Mask image">
-    <summary>Mask image</summary>
+  <details class="section" id="section-mask-image" data-section="Mask image" style="--hue: 60">
+    <summary data-tip="Upload your own PNG for the 'PNG file' mask, or forget it.">Mask image</summary>
     <p class="setting-help">With "Mask" set to "PNG file", the page uses <code>mask.png</code> from this folder,
       unless you upload one here. Opaque parts of the PNG show the face; transparent parts stay black.</p>
     <div class="button-row">
@@ -139,12 +161,25 @@
     </div>
   </details>
 
-  <details class="section" data-section="System">
-    <summary>System</summary>
+  <details class="section" id="section-system" data-section="System" style="--hue: 95">
+    <summary data-tip="Go full screen, or put every setting back to its default.">System</summary>
     <div class="button-row">
       <button id="fullscreenButton">Full screen (F)</button>
       <button id="resetSettingsButton">Reset all settings</button>
     </div>
+  </details>
+
+  <details class="section" id="section-settings" data-section="Settings" style="--hue: 130">
+    <summary data-tip="Save every show setting to a small text file, or load one back.">Settings</summary>
+    <div class="button-row">
+      <button id="settingsExportButton">Export settings (.txt)</button>
+      <button id="settingsLoadButton">Load settings…</button>
+      <input type="file" id="settingsFileInput" accept=".txt,.json,text/plain,application/json" hidden>
+    </div>
+    <p class="setting-help" id="settingsNote">Saves every show setting (including the layout's eye targets and
+      outline), an uploaded mask, and which sections are open, to a small text file. Not the camera choice,
+      which differs per computer. Load it back here or on layout.html, or drop it into a chat to have it
+      made the page's starting state.</p>
   </details>
 
   <p class="footer-note">
@@ -166,6 +201,9 @@
 const { SETTING_DEFINITIONS, SETTINGS_STORAGE_KEY } = RecognitionEngine;
 const MASK_STORAGE_KEY = "recognition.uploadedMask.v1";
 
+// No saved settings and no Gallery Mode link: INITIAL_SETTINGS (further down) applies.
+const isFreshBrowser = localStorage.getItem(SETTINGS_STORAGE_KEY) === null &&
+                       !RecognitionEngine.settingsFromGalleryFragment(location.hash);
 let settings = RecognitionEngine.loadSettings();
 const saveSettings = () => RecognitionEngine.saveSettings(settings);
 
@@ -417,14 +455,19 @@ const PANEL_SECTIONS_STORAGE_KEY = "recognition.settingsPanelSections.v1";
 function buildSettingsControls() {
   const container = document.getElementById("settingsControls");
   let section = null;
+  let groupNumber = 0;
   for (const definition of SETTING_DEFINITIONS) {
     if (definition.type === "hidden") continue;   // set by layout.html, not by hand
     if (definition.group) {
       section = document.createElement("details");
       section.className = "section";
+      section.id = "section-" + definition.group.toLowerCase().replace(/[^a-z]+/g, "-");
       section.dataset.section = definition.group;
+      // Hues 210, 240, … 30: spaced around the colour wheel after Camera preview's 180.
+      section.style.setProperty("--hue", (210 + 30 * groupNumber++) % 360);
       const heading = document.createElement("summary");
       heading.textContent = definition.group;
+      if (definition.tip) heading.dataset.tip = definition.tip;
       section.appendChild(heading);
       container.appendChild(section);
       continue;
@@ -433,13 +476,18 @@ function buildSettingsControls() {
   }
 }
 
-/** Opens the sections that were open last time (or the starting ones) and remembers changes. */
+/**
+ * Opens the sections that were open last time (or the starting ones) and remembers changes.
+ * On a phone-size screen only the first section starts open.
+ */
 function setUpCollapsibleSections() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(PANEL_SECTIONS_STORAGE_KEY) || "{}"); } catch { /* use defaults */ }
-  document.querySelectorAll("#settingsPanel details.section").forEach(section => {
+  const narrow = matchMedia("(max-width: 760px)").matches;
+  document.querySelectorAll("#settingsPanel details.section").forEach((section, index) => {
     const name = section.dataset.section;
-    section.open = name in saved ? saved[name] : GROUPS_OPEN_AT_FIRST.includes(name);
+    const openAtFirst = narrow ? index === 0 : GROUPS_OPEN_AT_FIRST.includes(name);
+    section.open = name in saved ? saved[name] : openAtFirst;
     section.addEventListener("toggle", () => {
       saved[name] = section.open;
       localStorage.setItem(PANEL_SECTIONS_STORAGE_KEY, JSON.stringify(saved));
@@ -515,6 +563,155 @@ function toggleSettingsPanel() {
   if (settingsPanel.classList.contains("open")) fillCameraList();
 }
 
+// ===== Control sections: tooltips, "How it works" panels, expand/collapse (see the control-panels skill) =====
+
+/**
+ * Gives every section title a "?" that shows its data-tip on hover, keyboard focus or tap,
+ * and wires Expand all / Collapse all. Clicking the "?" doesn't open or close the section.
+ */
+function setUpControlSections(panel) {
+  for (const summary of panel.querySelectorAll("details.section > summary[data-tip]")) {
+    const title = document.createElement("span");
+    title.className = "summary-title";
+    title.append(...summary.childNodes);
+    const tip = document.createElement("span");
+    tip.className = "tip";
+    tip.tabIndex = 0;
+    tip.textContent = "?";
+    tip.dataset.tip = summary.dataset.tip;
+    tip.setAttribute("role", "note");
+    tip.setAttribute("aria-label", summary.dataset.tip);
+    tip.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); tip.focus(); });
+    summary.append(title, tip);
+  }
+  const sections = () => panel.querySelectorAll("details.section");
+  document.getElementById("sectionsExpandButton").addEventListener("click", () => sections().forEach(section => { section.open = true; }));
+  document.getElementById("sectionsCollapseButton").addEventListener("click", () => sections().forEach(section => { section.open = false; }));
+}
+
+/**
+ * Under each drop-down listed in explanations ({ settingKey: { choice: "HTML", … } }), adds a
+ * collapsed "How <choice> works" panel whose text follows the current choice. The texts live
+ * in recognition-engine.js (SETTING_EXPLANATIONS) so both pages say the same thing.
+ */
+function setUpExplanations(explanations) {
+  for (const [key, texts] of Object.entries(explanations)) {
+    const select = document.querySelector(`#settingsPanel select[data-setting="${key}"]`);
+    if (!select) continue;
+    const panel = document.createElement("details");
+    panel.className = "explain";
+    const summary = document.createElement("summary");
+    const body = document.createElement("div");
+    panel.append(summary, body);
+    select.closest(".setting-row").after(panel);
+    const show = () => {
+      const text = texts[select.value];
+      panel.hidden = !text;
+      if (!text) return;
+      summary.textContent = `How “${select.selectedOptions[0].textContent}” works`;
+      body.innerHTML = text;
+    };
+    select.addEventListener("change", show);
+    panel.update = show;   // for settings changed without a change event (mask upload)
+    show();
+  }
+}
+
+// ===== Settings file: export, load, and the page's starting state (see the control-panels skill) =====
+// This page already keeps its settings in one object (saved in localStorage and shared with
+// layout.html), so the file is that object, not a list of controls. A file saved by either
+// page loads in the other: both store the show's settings under "show".
+
+const SETTINGS_FILE_VERSION = 1;
+// To change how a fresh browser opens the show, paste an exported settings file's contents
+// here (null = built-in defaults). It is only used when this browser has no saved settings
+// yet, so changes made in the panel (or a Gallery Mode link) still win.
+const INITIAL_SETTINGS = null;
+
+function collectSettingsFile() {
+  const show = { ...settings };
+  delete show.cameraId;   // differs per computer, like in Gallery Mode links
+  const panels = Object.fromEntries([...document.querySelectorAll("#settingsPanel details.section[id]")]
+    .map(section => [section.id, section.open]));
+  return {
+    page: "index.html",
+    version: SETTINGS_FILE_VERSION,
+    saved: new Date().toISOString(),
+    settings: { show, uploadedMask: localStorage.getItem(MASK_STORAGE_KEY), panels },
+  };
+}
+
+function exportSettingsFile() {
+  const text = JSON.stringify(collectSettingsFile(), null, 2) + "\n";
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+  link.download = `index-settings-${new Date().toISOString().slice(0, 10)}.txt`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  document.getElementById("settingsNote").textContent =
+    `Saved ${link.download}. Load it back here, or drop it into a chat to make it the starting state.`;
+}
+
+/**
+ * Applies a settings file. Settings with a control are set the way a user would (value,
+ * then the control's own event), so saving and side effects (camera restart, mask reload)
+ * run as usual; the rest (eye targets, outline matrix, effect settings) are copied straight in.
+ */
+function applySettingsFile(file) {
+  const saved = file.settings || file;
+  if (typeof saved.uploadedMask === "string") localStorage.setItem(MASK_STORAGE_KEY, saved.uploadedMask);
+  if (saved.uploadedMask === null) localStorage.removeItem(MASK_STORAGE_KEY);
+  for (const [key, value] of Object.entries(saved.show || {})) {
+    if (key === "cameraId" || JSON.stringify(settings[key]) === JSON.stringify(value)) continue;
+    const input = document.querySelector(`#settingsPanel [data-setting="${key}"]`);
+    if (!input) { settings[key] = value; continue; }
+    if (input.type === "checkbox") {
+      if (input.checked !== value) input.click();
+    } else {
+      input.value = value;
+      input.dispatchEvent(new Event(input.type === "range" ? "input" : "change"));
+    }
+  }
+  saveSettings();
+  loadMaskImage();
+  for (const [id, open] of Object.entries(saved.panels || {})) {
+    const section = document.getElementById(id);
+    if (section && section.matches("#settingsPanel details.section")) section.open = open;
+  }
+}
+
+function loadSettingsFile(fileObject) {
+  const note = document.getElementById("settingsNote");
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = String(reader.result);
+      // Tolerate anything around the JSON (a note added by hand, for example).
+      const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      if (!(parsed.settings || parsed).show) throw new Error("no show settings in it");
+      applySettingsFile(parsed);
+      note.textContent = `Loaded ${fileObject.name}` +
+        (parsed.saved ? ` (saved ${parsed.saved.slice(0, 16).replace("T", " ")})` : "") + ".";
+    } catch (error) {
+      note.textContent = `Couldn't read ${fileObject.name}: ${error.message}`;
+    }
+  };
+  reader.readAsText(fileObject);
+}
+
+function setUpSettingsSection(isFreshBrowser) {
+  const fileInput = document.getElementById("settingsFileInput");
+  document.getElementById("settingsExportButton").addEventListener("click", exportSettingsFile);
+  document.getElementById("settingsLoadButton").addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files[0]) loadSettingsFile(fileInput.files[0]);
+    fileInput.value = "";
+  });
+  if (INITIAL_SETTINGS && isFreshBrowser) applySettingsFile(INITIAL_SETTINGS);
+}
+
 // ===== Mask upload =====
 
 function setUpMaskUpload() {
@@ -535,7 +732,9 @@ function setUpMaskUpload() {
       image.onload = () => { maskImage = image; };
       image.src = reader.result;
       changeSetting("maskMode", "file");
-      document.querySelector('[data-setting="maskMode"]').value = "file";
+      const maskSelect = document.querySelector('[data-setting="maskMode"]');
+      maskSelect.value = "file";
+      maskSelect.closest(".setting-row").nextElementSibling?.update?.();   // its "How … works" text
     };
     reader.readAsDataURL(file);
   });
@@ -599,8 +798,11 @@ function handleKeyDown(event) {
 
 buildSettingsControls();
 setUpCollapsibleSections();
+setUpControlSections(settingsPanel);
+setUpExplanations(RecognitionEngine.SETTING_EXPLANATIONS);
 setUpMaskUpload();
 loadMaskImage();
+setUpSettingsSection(isFreshBrowser);
 scheduleReload();
 updateCursorVisibility();
 

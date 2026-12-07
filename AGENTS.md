@@ -75,6 +75,36 @@ webcam, projector or the real mask PNG.
   `tracker.secondsLocked`, `tracker.faceVisible`, `tracker.draw(..., patches)`.
   Not yet verified for speed on real hardware (the Claude browser pane throttles when hidden).
 - `methods.html`: playground comparing 5 tracking methods (skin, motion, template, BlazeFace, mesh).
+  Not converted to the control-panels pattern: it has no real panel (a method picker that already
+  explains each method, one slider, two checkboxes).
+- Control panels (shared `control-panels` skill, "Clean Menus"), added 2026-12-06:
+  - index.html sections (`id="section-…"`, hue): Camera preview 180, then one per
+    `SETTING_DEFINITIONS` group, built in code: Camera 210, Finding faces 240, Framing 270,
+    Movement 300, When nobody is there 330, Look 0, Output 30; then Mask image 60, System 95,
+    Settings 130. Open at first: Camera preview, Camera, Framing (phones: only the first).
+    Group tooltips are the `tip` on each group entry in `SETTING_DEFINITIONS`.
+  - layout.html sections: Gallery Mode 160, Face tracking 200, Effects 240, Objects 280,
+    Measurements 320 (open at first), What the projector shows 0, Mask 40, Gallery room 80,
+    Settings 120 (closed). Phones: only the first open.
+  - Both pages keep remembering open sections in localStorage per browser (as before), keyed by
+    `data-section`; the settings file uses the `id`s.
+  - "How … works" texts: Framing and Mask in `RecognitionEngine.SETTING_EXPLANATIONS` (shared),
+    layout.html's Picture choice in its own `CONTROL_EXPLANATIONS`. They sit under the
+    drop-downs (these pages use selects, not segmented buttons). Keep them in step with the code.
+  - Settings section, folded into the existing saving rather than a generic control scan: both
+    pages already keep their state in objects (`settings`/`trackingSettings`, shared, and
+    layout.html's `layout`), so the file stores those objects. Format: `{ page, version: 1, saved,
+    settings: { show, panels, … } }`; index.html adds `uploadedMask` (data URL or null),
+    layout.html adds `layout`, `selected`, `camera` {position, target, up}. `cameraId` is left
+    out (per computer, as in Gallery Mode links). Either page loads the other's file (both use
+    `show`); layout.html also loads old `recognition-layout.json` files, and its Settings section
+    replaces the old "Layout file" section (Reset to Scottsdale layout stays there). On load,
+    layout.html applies show settings, then the layout (which recomputes eye targets and outline
+    from itself), then selection, sections and view. index.html sets controls the way a user
+    would so its side effects (camera restart, mask reload) run.
+  - `INITIAL_SETTINGS` (null) in each page applies only when the browser has nothing saved yet
+    (index.html: no saved settings and no Gallery Mode link; layout.html: no saved layout), so
+    the panel and Gallery Mode links still win. Not tested with a non-null value.
 - `Start Recognition.command`: opens Chrome in kiosk mode with its own profile and
   `--use-fake-ui-for-media-stream` (auto camera permission, needed because Chrome doesn't keep
   camera permission for file:// pages).

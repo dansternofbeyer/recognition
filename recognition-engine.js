@@ -45,7 +45,8 @@
     0.9523343, 3.759301e-16, -0.9795558, -0.976296, 0.0672317, -0.1392356, 8.928111, 9.098068];
 
   const SETTING_DEFINITIONS = [
-    { group: "Camera" },
+    { group: "Camera",
+      tip: "Choose which webcam feeds the show, its resolution, and whether the picture is mirrored." },
     { key: "cameraId", label: "Camera", type: "camera", defaultValue: "" },
     { key: "cameraResolution", label: "Resolution", type: "select", defaultValue: "4k",
       options: [["4k", "4K (3840×2160, 30 fps): sharpest zoom"], ["1080p", "1080p (1920×1080, 60 fps): smoother, lighter"]],
@@ -54,7 +55,8 @@
     { key: "mirror", label: "Mirror image", type: "checkbox", defaultValue: true,
       help: "Like looking in a mirror. Turn off to show people as others see them." },
 
-    { group: "Finding faces" },
+    { group: "Finding faces",
+      tip: "Set where in the camera picture faces are looked for and how sure the detector must be." },
     { key: "detectLeft", label: "Ignore left edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0,
       help: "Fraction of the camera picture to skip (like the plugin's crop). Cropping also helps find faces further away." },
     { key: "detectRight", label: "Ignore right edge", type: "range", min: 0, max: 0.45, step: 0.01, defaultValue: 0 },
@@ -65,7 +67,8 @@
     { key: "lostSeconds", label: "Hold after losing (s)", type: "range", min: 0, max: 5, step: 0.1, defaultValue: 1.5,
       help: "How long to keep the last face on screen after it disappears (like the tracking threshold)." },
 
-    { group: "Framing" },
+    { group: "Framing",
+      tip: "Set how a locked face is zoomed, turned and placed in the projected picture." },
     { key: "framingMode", label: "Framing", type: "select", defaultValue: "eyes",
       options: [["eyes", "Put the eyes on the eye targets"], ["face", "Face size and position sliders"]],
       help: "Eye targets: the visitor's eyes are zoomed, turned and moved to land exactly on the sculpture's eyes. " +
@@ -86,25 +89,29 @@
       help: "Turns the picture so the eyes stay level when someone tilts their head (the plugin's Rotate)." },
     { key: "maxTilt", label: "Maximum tilt (°)", type: "range", min: 0, max: 60, step: 1, defaultValue: 40 },
 
-    { group: "Movement" },
+    { group: "Movement",
+      tip: "Set how quickly the projected face follows a visitor's moves, zoom and head tilt." },
     { key: "positionResponse", label: "Follow speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.35,
       help: "Seconds to catch up with a move. Smaller is snappier, larger is smoother (replaces Kp / Ki / Td / LPF)." },
     { key: "zoomResponse", label: "Zoom speed (s)", type: "range", min: 0.05, max: 3, step: 0.05, defaultValue: 0.8,
       help: "Like the plugin's Attenuation and LPF z." },
     { key: "rotationResponse", label: "Tilt speed (s)", type: "range", min: 0.05, max: 2, step: 0.05, defaultValue: 0.5 },
 
-    { group: "When nobody is there" },
+    { group: "When nobody is there",
+      tip: "Choose what the sculpture shows between visitors and how fast it fades." },
     { key: "idleMode", label: "Show", type: "select", defaultValue: "room",
       options: [["room", "The whole camera view"], ["black", "Black"]] },
     { key: "fadeSeconds", label: "Fade time (s)", type: "range", min: 0.1, max: 5, step: 0.1, defaultValue: 1 },
 
-    { group: "Look" },
+    { group: "Look",
+      tip: "Adjust the projected picture's brightness, contrast and colour." },
     { key: "brightness", label: "Brightness", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
     { key: "contrast", label: "Contrast", type: "range", min: 0.3, max: 2, step: 0.05, defaultValue: 1 },
     { key: "saturation", label: "Colour", type: "range", min: 0, max: 2, step: 0.05, defaultValue: 1,
       help: "0 is black and white." },
 
-    { group: "Output" },
+    { group: "Output",
+      tip: "Turn the output for a sideways projector, choose the mask, and set a daily restart." },
     { key: "outputRotation", label: "Turn output", type: "select", defaultValue: "0",
       options: [["0", "0° (normal)"], ["90", "90° clockwise"], ["180", "180°"], ["270", "90° anticlockwise"]],
       help: "For a projector mounted on its side. The mask and framing follow the turned picture." },
@@ -121,6 +128,39 @@
     { key: "reloadHours", label: "Restart page every (h)", type: "range", min: 0, max: 24, step: 1, defaultValue: 0,
       help: "0 = never. A daily restart guards against slow memory build-up over long shows." },
   ];
+
+  // "How … works" text for the drop-downs whose choices work differently (not just look
+  // different), keyed by setting and choice. Both pages show it under the drop-down, so it
+  // must agree with the code below: change a method, change its text in the same commit.
+  const SETTING_EXPLANATIONS = {
+    framingMode: {
+      eyes: "<p>BlazeFace gives the visitor's two eye centres. Two points fix one zoom, turn and shift " +
+            "exactly: zoom = target spacing ÷ eye spacing, turn = angle of the target line − angle of the " +
+            "eye line, and the point between the eyes lands between the targets.</p>" +
+            "<p>The eye targets come from layout.html, which projects the sculpture's eye sockets through " +
+            "the projector. The eye spacing is averaged per person (as a ratio of the face box) because the " +
+            "raw spacing jitters. Zoom is still capped by Maximum zoom and the turn by Maximum tilt.</p>",
+      face: "<p>Zooms so BlazeFace's face box is Face size × the picture height, and puts the face centre at " +
+            "Face position X / Y (0 = middle). Level the eyes turns the picture by the face's tilt.</p>" +
+            "<p>This is how the old OBS Face Tracker plugin framed. It doesn't know where the sculpture's " +
+            "eyes are, so the eyes only line up if the sliders are tuned by eye.</p>",
+    },
+    maskMode: {
+      sculpture: "<p>Every triangle of the sculpture's 3D model (sculpture-model.js) is carried into the " +
+                 "projector's picture by one 4×4 matrix that layout.html saves for the current layout, " +
+                 "filled white, with the seams between the 38 panels filled in, then turned to match Turn " +
+                 "output.</p><p>Light stops exactly at the sculpture's edge, as long as the layout's " +
+                 "measurements match the room. Until a layout is made it uses the Scottsdale one.</p>",
+      file: "<p>A PNG stretched over the whole picture: opaque pixels let light through, transparent pixels " +
+            "stay black. index.html uses mask.png from its folder or one uploaded under Mask image; " +
+            "layout.html uses the built-in Scottsdale FaceMask.png.</p><p>It doesn't follow layout " +
+            "changes. Make a fresh one with Download mask.png on the 3D layout page.</p>",
+      oval: "<p>A fixed ellipse in the middle of the picture, 84% of its width and 92% of its height. A " +
+            "quick stand-in when there is no layout or PNG; it won't match the sculpture's outline.</p>",
+      none: "<p>The whole picture is projected and light spills past the sculpture onto the wall behind. " +
+            "Useful for lining up the projector.</p>",
+    },
+  };
 
   function defaultSettings() {
     const defaults = {};
@@ -788,6 +828,7 @@
 
   window.RecognitionEngine = {
     SETTING_DEFINITIONS,
+    SETTING_EXPLANATIONS,
     SETTINGS_STORAGE_KEY,
     defaultSettings,
     loadSettings,

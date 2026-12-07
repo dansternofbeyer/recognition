@@ -63,16 +63,33 @@
   /* ===== Panel contents ===== */
   h1 { font-size: 17px; margin: 0 0 2px; }
   .subtitle { color: var(--muted); margin: 0 0 6px; }
-  /* Collapsible panel sections: click the heading to open or close. */
-  details.section { border-top: 1px solid var(--panel-border); padding: 4px 0 8px; }
-  details.section > summary {
-    cursor: pointer; list-style: none; user-select: none;
-    font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--accent);
-    padding: 8px 0 6px;
-  }
+  /* ----- Control sections (collapsible, tinted, with tooltips; see the control-panels skill) ----- */
+  [hidden] { display: none !important; }
+  details.section { --hue: 160; margin: 8px 0; padding: 2px 8px 6px; border-radius: 8px;
+    background: hsla(var(--hue), 60%, 60%, 0.07); border: 1px solid hsla(var(--hue), 55%, 65%, 0.22); }
+  details.section > summary { position: relative; cursor: pointer; list-style: none; user-select: none;
+    display: flex; align-items: center; gap: 6px; padding: 6px 0;
+    color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
   details.section > summary::-webkit-details-marker { display: none; }
-  details.section > summary::before { content: "▸"; display: inline-block; width: 14px; transition: transform 0.15s; }
+  details.section > summary::before { content: "▸"; color: hsl(var(--hue), 60%, 72%); display: inline-block;
+    transition: transform 0.15s; }
   details.section[open] > summary::before { transform: rotate(90deg); }
+  details.section > summary:hover { color: var(--text); }
+  .summary-title { flex: 1; }
+  .tip { flex: none; width: 17px; height: 17px; border-radius: 50%; border: 1px solid var(--panel-border);
+    font-size: 11px; line-height: 15px; text-align: center; color: var(--muted); cursor: help; text-transform: none; }
+  .tip:hover, .tip:focus { color: var(--text); border-color: var(--accent); outline: none; }
+  .tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: 0; right: 0; top: 100%;
+    z-index: 4; padding: 6px 8px; border-radius: 6px; background: #0b1013; border: 1px solid var(--accent);
+    color: var(--text); font-size: 12px; font-weight: 400; line-height: 1.4; letter-spacing: normal; text-align: left;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.5); }
+  /* "How … works" panel under a drop-down whose choices work differently. */
+  details.explain { margin: 4px 0 8px; padding: 0 8px; border-radius: 6px; background: rgba(79, 209, 165, 0.06);
+    border: 1px solid rgba(79, 209, 165, 0.18); font-size: 12px; }
+  details.explain > summary { cursor: pointer; padding: 4px 0; color: var(--accent); }
+  details.explain > div { padding: 0 0 6px; line-height: 1.45; }
+  details.explain p { margin: 4px 0; }
+  .section-tools button { padding: 4px 8px; font-size: 12px; }
   h3 { font-size: 14px; margin: 12px 0 4px; }
   #trackingPreview, #effectsCloseUp { width: 100%; background: #000; border-radius: 6px; }
   body.panel-hidden #panel { display: none; }
@@ -133,9 +150,13 @@
   <h1>Recognition — 3D layout</h1>
   <p class="subtitle">Plan the gallery: sculpture, projector, webcam and ring light.
     Everything you change is saved in this browser. Click a heading to open or close it.</p>
+  <div class="button-row section-tools">
+    <button id="sectionsExpandButton">Expand all</button>
+    <button id="sectionsCollapseButton">Collapse all</button>
+  </div>
 
-  <details class="section" data-section="gallery-mode" open>
-    <summary>Gallery Mode</summary>
+  <details class="section" id="section-gallery-mode" data-section="gallery-mode" style="--hue: 160" open>
+    <summary data-tip="Start the show with this setup, or save a link that carries it to the gallery computer.">Gallery Mode</summary>
     <p class="help">When the layout looks right, start the show with these settings. The Gallery Mode
       link carries every setting, so it works on any computer: bookmark it, or save it as
       gallery-link.txt next to "Start Recognition.command" on the gallery computer.</p>
@@ -147,8 +168,8 @@
     <p class="help" id="galleryStatus"></p>
   </details>
 
-  <details class="section" data-section="face-tracking" open>
-    <summary>Face tracking</summary>
+  <details class="section" id="section-face-tracking" data-section="face-tracking" style="--hue: 200" open>
+    <summary data-tip="Run the live webcam through the show's tracker and tune the tracking settings it shares.">Face tracking</summary>
     <div class="button-row">
       <button id="startWebcamButton" class="selected">Start live webcam</button>
     </div>
@@ -159,8 +180,8 @@
     <div id="trackingFields"></div>
   </details>
 
-  <details class="section" data-section="effects" open>
-    <summary>Effects (prototype)</summary>
+  <details class="section" id="section-effects" data-section="effects" style="--hue: 240" open>
+    <summary data-tip="Try the prototype wink, smile and lingering-face effects on the live projected face.">Effects (prototype)</summary>
     <p class="help">Spook the visitors: now and then the projected face winks or smiles while they
       don't, and when they leave, their face lingers. Made from their own live face. Not in the
       installation page yet.</p>
@@ -176,26 +197,26 @@
     <div id="effectsStatus" class="help"></div>
   </details>
 
-  <details class="section" data-section="objects" open>
-    <summary>Objects</summary>
+  <details class="section" id="section-objects" data-section="objects" style="--hue: 280" open>
+    <summary data-tip="Select the sculpture, projector, webcam or visitor and type its exact position and settings.">Objects</summary>
     <div class="button-row" id="selectButtons"></div>
     <h3 id="selectedTitle">Selected</h3>
     <div id="selectedFields"></div>
     <div class="button-row" id="selectedActions"></div>
   </details>
 
-  <details class="section" data-section="measurements" open>
-    <summary>Measurements</summary>
+  <details class="section" id="section-measurements" data-section="measurements" style="--hue: 320" open>
+    <summary data-tip="Read distances, picture sizes and face sizes worked out from the current layout.">Measurements</summary>
     <div id="measurements"></div>
   </details>
 
-  <details class="section" data-section="projection">
-    <summary>What the projector shows</summary>
+  <details class="section" id="section-projection" data-section="projection" style="--hue: 0">
+    <summary data-tip="Choose the picture the virtual projector throws onto the sculpture.">What the projector shows</summary>
     <div id="projectionFields"></div>
   </details>
 
-  <details class="section" data-section="mask">
-    <summary>Mask</summary>
+  <details class="section" id="section-mask" data-section="mask" style="--hue: 40">
+    <summary data-tip="Choose where light leaves the projector, and download the mask as a PNG.">Mask</summary>
     <p class="help">The mask decides where light leaves the projector. "Sculpture outline" draws the
       sculpture's silhouette exactly as the projector sees it in this layout, and follows it as you
       move things. This is the show's own Mask setting.</p>
@@ -206,19 +227,23 @@
     <p class="help">mask.png is only needed as a backup (for example for the old OBS setup).</p>
   </details>
 
-  <details class="section" data-section="room">
-    <summary>Gallery room</summary>
+  <details class="section" id="section-room" data-section="room" style="--hue: 80">
+    <summary data-tip="Set the room's size, walls and light, and the units used in this panel.">Gallery room</summary>
     <div id="roomFields"></div>
   </details>
 
-  <details class="section" data-section="layout-file">
-    <summary>Layout file</summary>
+  <details class="section" id="section-settings" data-section="settings" style="--hue: 120">
+    <summary data-tip="Save the layout, show settings, open sections and 3D view to a small text file, or load one.">Settings</summary>
     <div class="button-row">
-      <button id="exportLayoutButton">Save layout file…</button>
-      <input id="layoutFileInput" type="file" accept="application/json,.json" hidden>
-      <button id="importLayoutButton">Open layout file…</button>
+      <button id="settingsExportButton">Export settings (.txt)</button>
+      <button id="settingsLoadButton">Load settings…</button>
+      <input id="settingsFileInput" type="file" accept=".txt,.json,text/plain,application/json" hidden>
       <button id="resetLayoutButton">Reset to Scottsdale layout</button>
     </div>
+    <p class="help" id="settingsNote">Saves the whole layout, the show's settings (tracking, effects, mask; not the
+      camera choice, which differs per computer), the selected object, which sections are open and the 3D view
+      to a small text file. Loads these files, files saved by index.html, and older layout files
+      (recognition-layout.json). Drop one into a chat to have it made the page's starting state.</p>
   </details>
 
   <p class="footer-note">
@@ -281,18 +306,25 @@ function defaultLayout() {
   };
 }
 
+// No layout saved in this browser yet: INITIAL_SETTINGS (further down) applies.
+const isFirstVisit = localStorage.getItem(LAYOUT_STORAGE_KEY) === null;
 const layout = loadLayout();
 
 function loadLayout() {
-  const defaults = defaultLayout();
   try {
-    const saved = JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}");
-    // Merge section by section so new settings get their defaults.
-    for (const section of Object.keys(defaults)) {
-      if (typeof defaults[section] === "object") defaults[section] = { ...defaults[section], ...(saved[section] || {}) };
-      else if (saved[section] !== undefined) defaults[section] = saved[section];
-    }
-  } catch { /* fall back to defaults */ }
+    return layoutWithDefaults(JSON.parse(localStorage.getItem(LAYOUT_STORAGE_KEY) || "{}"));
+  } catch {
+    return defaultLayout();
+  }
+}
+
+/** A saved layout merged section by section over the defaults, so new settings get their defaults. */
+function layoutWithDefaults(saved) {
+  const defaults = defaultLayout();
+  for (const section of Object.keys(defaults)) {
+    if (typeof defaults[section] === "object") defaults[section] = { ...defaults[section], ...(saved[section] || {}) };
+    else if (saved[section] !== undefined) defaults[section] = saved[section];
+  }
   return defaults;
 }
 
@@ -1278,6 +1310,7 @@ function buildAllPanels() {
   fillPanelSection("maskFields", trackingSettings, [maskField()]);
   fillPanelSection("roomFields", layout, [UNITS_FIELD]);
   ROOM_FIELDS.forEach(field => buildField(layout.room, field, document.getElementById("roomFields")));
+  setUpExplanations(CONTROL_EXPLANATIONS);   // the rebuild above removed the old ones
 }
 
 /** The show's Mask setting, shown in this page's Mask section. */
@@ -1457,22 +1490,97 @@ function setUpGalleryButtons() {
   });
 }
 
-// ===== Layout file: save, open, reset =====
+// ===== Settings file: export, load, and the page's starting state (see the control-panels skill) =====
+// This page already keeps everything in two objects, the layout and the show's settings
+// (trackingSettings, shared with index.html), both saved in localStorage. The settings file
+// is those objects plus the panel and view, so it replaces the old "Save layout file" rather
+// than duplicating it. Older layout files still load.
 
-function setUpLayoutButtons() {
-  document.getElementById("exportLayoutButton").addEventListener("click", () => {
-    downloadBlob(new Blob([JSON.stringify(layout, null, 2)], { type: "application/json" }), "recognition-layout.json");
-  });
-  const fileInput = document.getElementById("layoutFileInput");
-  document.getElementById("importLayoutButton").addEventListener("click", () => fileInput.click());
+const SETTINGS_FILE_VERSION = 1;
+// To change how the page opens on a first visit, paste an exported settings file's contents
+// here (null = the Scottsdale layout). It is only used when this browser has no saved layout,
+// so changes made in the panel still win.
+const INITIAL_SETTINGS = null;
+
+function collectSettingsFile() {
+  const show = { ...trackingSettings };
+  delete show.cameraId;   // differs per computer, like in Gallery Mode links
+  const panels = Object.fromEntries([...document.querySelectorAll("#panel details.section[id]")]
+    .map(section => [section.id, section.open]));
+  return {
+    page: "layout.html",
+    version: SETTINGS_FILE_VERSION,
+    saved: new Date().toISOString(),
+    settings: {
+      layout: structuredClone(layout),
+      show,
+      selected: selectedKey,
+      panels,
+      camera: { position: mainCamera.position.toArray(), target: orbitControls.target.toArray(), up: mainCamera.up.toArray() },
+    },
+  };
+}
+
+function exportSettingsFile() {
+  const text = JSON.stringify(collectSettingsFile(), null, 2) + "\n";
+  const filename = `layout-settings-${new Date().toISOString().slice(0, 10)}.txt`;
+  downloadBlob(new Blob([text], { type: "text/plain" }), filename);
+  document.getElementById("settingsNote").textContent =
+    `Saved ${filename}. Load it back here, or drop it into a chat to make it the starting state.`;
+}
+
+/**
+ * Applies a settings file: the show's settings first, then the layout (which works out the
+ * eye targets and outline from itself, so a layout always wins over the file's own copies),
+ * then the selection, the open sections and the 3D view.
+ * Also takes index.html settings files (show only) and older layout files (layout only).
+ */
+function applySettingsFile(file) {
+  const saved = file.settings || file;
+  const savedLayout = saved.layout || (saved.projector ? saved : null);
+  if (!saved.show && !savedLayout) throw new Error("no layout or show settings in it");
+  if (saved.show) {
+    for (const [key, value] of Object.entries(saved.show)) if (key !== "cameraId") trackingSettings[key] = value;
+    tracker.setMinimumConfidence(trackingSettings.minConfidence);
+    RecognitionEngine.saveSettings(trackingSettings);
+    outlineForPicture = null;
+  }
+  if (savedLayout) Object.assign(layout, layoutWithDefaults(savedLayout));
+  if (saved.selected in OBJECT_NAMES) selectedKey = saved.selected;
+  selectObject(selectedKey);
+  buildAllPanels();
+  layoutChanged();
+  for (const [id, open] of Object.entries(saved.panels || {})) {
+    const section = document.getElementById(id);
+    if (section && section.matches("#panel details.section")) section.open = open;
+  }
+  if (saved.camera) {
+    mainCamera.position.fromArray(saved.camera.position);
+    orbitControls.target.fromArray(saved.camera.target);
+    if (saved.camera.up) mainCamera.up.fromArray(saved.camera.up);
+    orbitControls.update();
+    document.querySelectorAll("[data-view]").forEach(button => button.classList.remove("selected"));
+  }
+}
+
+function setUpSettingsSection() {
+  const note = document.getElementById("settingsNote");
+  const fileInput = document.getElementById("settingsFileInput");
+  document.getElementById("settingsExportButton").addEventListener("click", exportSettingsFile);
+  document.getElementById("settingsLoadButton").addEventListener("click", () => fileInput.click());
   fileInput.addEventListener("change", async () => {
-    const file = fileInput.files[0];
-    if (!file) return;
+    const fileObject = fileInput.files[0];
+    fileInput.value = "";
+    if (!fileObject) return;
     try {
-      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(JSON.parse(await file.text())));
-      location.reload();
-    } catch {
-      alert("That file isn't a Recognition layout.");
+      const text = await fileObject.text();
+      // Tolerate anything around the JSON (a note added by hand, for example).
+      const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
+      applySettingsFile(parsed);
+      note.textContent = `Loaded ${fileObject.name}` +
+        (parsed.saved ? ` (saved ${parsed.saved.slice(0, 16).replace("T", " ")})` : "") + ".";
+    } catch (error) {
+      note.textContent = `Couldn't read ${fileObject.name}: ${error.message}`;
     }
   });
   document.getElementById("resetLayoutButton").addEventListener("click", () => {
@@ -1573,18 +1681,93 @@ function setView(name) {
 
 const PANEL_SECTIONS_STORAGE_KEY = "recognition.layoutPanelSections.v1";
 
-/** Restores which panel sections were open, and remembers whenever one is opened or closed. */
+/**
+ * Restores which panel sections were open, and remembers whenever one is opened or closed.
+ * On a phone-size screen only the first section starts open.
+ */
 function setUpCollapsibleSections() {
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(PANEL_SECTIONS_STORAGE_KEY) || "{}"); } catch { /* use defaults */ }
-  document.querySelectorAll("details.section").forEach(section => {
+  const narrow = matchMedia("(max-width: 760px)").matches;
+  document.querySelectorAll("#panel details.section").forEach((section, index) => {
     const name = section.dataset.section;
     if (name in saved) section.open = saved[name];
+    else if (narrow) section.open = index === 0;
     section.addEventListener("toggle", () => {
       saved[name] = section.open;
       localStorage.setItem(PANEL_SECTIONS_STORAGE_KEY, JSON.stringify(saved));
     });
   });
+}
+
+// ===== Control sections: tooltips, "How it works" panels, expand/collapse (see the control-panels skill) =====
+
+/**
+ * Gives every section title a "?" that shows its data-tip on hover, keyboard focus or tap,
+ * and wires Expand all / Collapse all. Clicking the "?" doesn't open or close the section.
+ */
+function setUpControlSections(panel) {
+  for (const summary of panel.querySelectorAll("details.section > summary[data-tip]")) {
+    const title = document.createElement("span");
+    title.className = "summary-title";
+    title.append(...summary.childNodes);
+    const tip = document.createElement("span");
+    tip.className = "tip";
+    tip.tabIndex = 0;
+    tip.textContent = "?";
+    tip.dataset.tip = summary.dataset.tip;
+    tip.setAttribute("role", "note");
+    tip.setAttribute("aria-label", summary.dataset.tip);
+    tip.addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); tip.focus(); });
+    summary.append(title, tip);
+  }
+  const sections = () => panel.querySelectorAll("details.section");
+  document.getElementById("sectionsExpandButton").addEventListener("click", () => sections().forEach(section => { section.open = true; }));
+  document.getElementById("sectionsCollapseButton").addEventListener("click", () => sections().forEach(section => { section.open = false; }));
+}
+
+// "How … works" texts for drop-downs whose choices work differently. Framing and Mask are the
+// show's own settings, explained once in recognition-engine.js; the picture choice is this page's.
+const CONTROL_EXPLANATIONS = {
+  ...RecognitionEngine.SETTING_EXPLANATIONS,
+  content: {
+    tracked: "<p>The live webcam run through the show's own tracker (recognition-engine.js, same saved " +
+             "settings), then masked and turned by Turn output exactly as index.html does. What the " +
+             "sculpture would show in the gallery.</p>",
+    camera: "<p>The whole webcam picture (mirrored if Mirror image is on), masked and turned, without " +
+            "tracking: to see what the camera covers from where it stands.</p>",
+    grid: "<p>A white 10×10 grid with TOP written on it, masked and turned. If TOP doesn't read upright " +
+          "on the sculpture, change the projector's Turn output.</p>",
+    white: "<p>Plain white, masked: shows exactly where the projector's light lands and the shadows " +
+           "the sculpture and the visitor cast.</p>",
+  },
+};
+
+/**
+ * Under each drop-down listed in explanations ({ fieldKey: { choice: "HTML", … } }), adds a
+ * collapsed "How <choice> works" panel whose text follows the current choice.
+ */
+function setUpExplanations(explanations) {
+  for (const [key, texts] of Object.entries(explanations)) {
+    const select = document.querySelector(`#panel select[data-key="${key}"]`);
+    if (!select) continue;
+    const panel = document.createElement("details");
+    panel.className = "explain";
+    const summary = document.createElement("summary");
+    const body = document.createElement("div");
+    panel.append(summary, body);
+    const row = select.closest(".field");
+    (row.nextElementSibling?.classList.contains("help") ? row.nextElementSibling : row).after(panel);
+    const show = () => {
+      const text = texts[select.value];
+      panel.hidden = !text;
+      if (!text) return;
+      summary.textContent = `How “${select.selectedOptions[0].textContent}” works`;
+      body.innerHTML = text;
+    };
+    select.addEventListener("change", show);
+    show();
+  }
 }
 
 /** Hides the side panel to give the 3D view the whole window, or brings it back. */
@@ -1614,15 +1797,17 @@ function handleKeyDown(event) {
 }
 
 setUpCollapsibleSections();
+setUpControlSections(document.getElementById("panel"));
 buildSelectButtons();
 buildAllPanels();
 selectObject(selectedKey);
 setUpClickToSelect();
 setUpGalleryButtons();
 setUpEffectButtons();
-setUpLayoutButtons();
+setUpSettingsSection();
 document.getElementById("downloadMaskButton").addEventListener("click", downloadCurrentMask);
 applyLayout();
+if (INITIAL_SETTINGS && isFirstVisit) applySettingsFile(INITIAL_SETTINGS);
 
 document.querySelectorAll("[data-view]").forEach(button => button.addEventListener("click", () => setView(button.dataset.view)));
 document.getElementById("moveModeButton").addEventListener("click", () => setTransformMode("translate"));
